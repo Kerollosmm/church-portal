@@ -21,6 +21,7 @@ class _FakeAdminRepo extends AdminBackend {
   final Map<String, Map<String, dynamic>> docs = {};
   final saves = <String, List<Map<String, dynamic>>>{};
   final _controllers = <String, StreamController<AdminDoc?>>{};
+  Completer<void>? saveGate;
 
   _FakeAdminRepo([Map<String, Map<String, dynamic>>? initial]) {
     if (initial != null) docs.addAll(initial);
@@ -46,6 +47,10 @@ class _FakeAdminRepo extends AdminBackend {
 
   @override
   Future<void> saveDoc(String path, Map<String, dynamic> data) async {
+    final gate = saveGate;
+    if (gate != null && !gate.isCompleted) {
+      await gate.future;
+    }
     saves.putIfAbsent(path, () => []).add(data);
     docs[path] = {...?docs[path], ...data};
     _controllers[path]?.add(AdminDoc(path.split('/').last, docs[path]!));
@@ -1042,6 +1047,137 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('confirm-ok')));
     await tester.pumpAndSettle();
     expect(store.loadFormDraft(uid: 'u-notif3', formId: 'notifications_composer'), isNull);
+  });
+
+  testWidgets('deleting a row clears matching pending draft, preserves other dirty draft, and keeps unrelated pending draft',
+      (tester) async {
+    Map<String, dynamic> draftPayload(String id, String titleAr) => {
+          'id': id,
+          'editingExisting': true,
+          'soon': false,
+          'day': DateTime(now.year, now.month, now.day + 2),
+          'minutes': 10 * 60,
+          'targets': 'all',
+          'link': '/',
+          'linkLabelAr': 'الرئيسية',
+          'linkLabelEn': 'Home',
+          'eventKey': '',
+          'titleAr': titleAr,
+          'titleEn': '',
+          'bodyAr': 'تفاصيل المسودة',
+          'bodyEn': '',
+        };
+
+    Future<void> pumpDraftSection(AdminDraftStore store, String uid) async {
+      tester.view.physicalSize = const Size(1200, 4000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(_app(
+        NotificationsAdminSection(repo: repo, role: 'owner', draftStore: store, draftUid: uid),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    final futureIso = _iso(now.add(const Duration(days: 2)));
+    final rowA = ['row_a', futureIso, 'all', 'إعلان أ', '', 'تفاصيل أ', '', '/', ''].join(_s);
+    final rowB = ['row_b', futureIso, 'all', 'إعلان ب', '', 'تفاصيل ب', '', '/', ''].join(_s);
+
+    // 1. Composer closed + matching recovered pendingDraft -> clears store and hides banner.
+    final store1 = AdminDraftStore(storage: _TestMemDraftStorage());
+    repo = _FakeAdminRepo(seed(schedule: [rowA, rowB]));
+    store1.saveFormDraft(uid: 'u-del1', formId: 'notifications_composer', values: draftPayload(' row_a ', 'مسودة أ'));
+    await pumpDraftSection(store1, 'u-del1');
+    expect(find.byKey(const ValueKey('draft-restore-banner')), findsOneWidget);
+
+    await tapKey(tester, 'delete-row_a');
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('draft-restore-banner')), findsNothing);
+    expect(store1.loadFormDraft(uid: 'u-del1', formId: 'notifications_composer'), isNull);
+
+    // 2. Editing a different row + matching pendingDraft -> clears stale banner, keeps composer open, flushes other row's dirty draft.
+    final store2 = AdminDraftStore(storage: _TestMemDraftStorage());
+    repo = _FakeAdminRepo(seed(schedule: [rowA, rowB]));
+    store2.saveFormDraft(uid: 'u-del2', formId: 'notifications_composer', values: draftPayload('row_a', 'مسودة أ القديمة'));
+    await pumpDraftSection(store2, 'u-del2');
+    expect(find.byKey(const ValueKey('draft-restore-banner')), findsOneWidget);
+
+    await tapKey(tester, 'edit-row_b');
+    await tester.enterText(find.byKey(const ValueKey('draft-titleAr')), 'تعديل إعلان ب');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('draft-restore-banner')), findsOneWidget);
+
+    await tapKey(tester, 'delete-row_a');
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('draft-restore-banner')), findsNothing);
+    final titleField = tester.widget<TextField>(find.byKey(const ValueKey('draft-titleAr')));
+    expect(titleField.controller?.text, 'تعديل إعلان ب');
+    final savedForB = store2.loadFormDraft(uid: 'u-del2', formId: 'notifications_composer');
+    expect(savedForB, isNotNull);
+    expect(savedForB!.values['id'], 'row_b');
+    expect(savedForB.values['titleAr'], 'تعديل إعلان ب');
+
+    // 3. Deleting a row when pendingDraft belongs to a different row -> preserves unrelated pendingDraft.
+    final store3 = AdminDraftStore(storage: _TestMemDraftStorage());
+    repo = _FakeAdminRepo(seed(schedule: [rowA, rowB]));
+    store3.saveFormDraft(uid: 'u-del3', formId: 'notifications_composer', values: draftPayload('row_b', 'مسودة ب'));
+    await pumpDraftSection(store3, 'u-del3');
+    expect(find.byKey(const ValueKey('draft-restore-banner')), findsOneWidget);
+
+    await tapKey(tester, 'delete-row_a');
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('draft-restore-banner')), findsOneWidget);
+    final preserved = store3.loadFormDraft(uid: 'u-del3', formId: 'notifications_composer');
+    expect(preserved, isNotNull);
+    expect(preserved!.values['id'], 'row_b');
+  });
+
+  testWidgets('composer-opening buttons disable while a save or guarded action is in flight', (tester) async {
+    repo = _FakeAdminRepo(seed());
+    await pump(tester, size: const Size(1200, 4000));
+
+    ButtonStyleButton btn(String key) => tester.widget<ButtonStyleButton>(find.byKey(ValueKey(key)));
+
+    // Initially all three composer-opening buttons are enabled.
+    expect(btn('addScheduledPush').onPressed, isNotNull);
+    expect(btn('edit-row2').onPressed, isNotNull);
+    expect(btn('retry-row1').onPressed, isNotNull);
+
+    // 1. Hold a settings save in flight -> all three composer-opening buttons disable.
+    await tapKey(tester, 'offer-katameros_daily');
+    final settingsGate = Completer<void>();
+    repo.saveGate = settingsGate;
+    await tester.tap(find.byKey(const ValueKey('save-settings')));
+    await tester.pump();
+
+    expect(btn('addScheduledPush').onPressed, isNull);
+    expect(btn('edit-row2').onPressed, isNull);
+    expect(btn('retry-row1').onPressed, isNull);
+
+    settingsGate.complete();
+    await tester.pumpAndSettle();
+    expect(btn('addScheduledPush').onPressed, isNotNull);
+    expect(btn('edit-row2').onPressed, isNotNull);
+    expect(btn('retry-row1').onPressed, isNotNull);
+
+    // 2. Hold a row delete in flight -> all three composer-opening buttons disable.
+    final deleteGate = Completer<void>();
+    repo.saveGate = deleteGate;
+    await tapKey(tester, 'delete-row1');
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pump();
+
+    expect(btn('addScheduledPush').onPressed, isNull);
+    expect(btn('edit-row2').onPressed, isNull);
+    expect(btn('retry-row1').onPressed, isNull);
+
+    deleteGate.complete();
+    await tester.pumpAndSettle();
+    expect(btn('addScheduledPush').onPressed, isNotNull);
+    expect(btn('edit-row2').onPressed, isNotNull);
   });
 }
 

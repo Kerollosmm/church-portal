@@ -1151,9 +1151,16 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           };
         });
         if (!mounted) return;
+        final pendingRawId = _draftHelper.pendingDraft?.values['id'];
+        final pendingDraftId = pendingRawId is String ? pendingRawId.trim() : '';
         if (_editorOpen && _draft.id == row.id) {
           _draftHelper.clear();
           setState(_closeEditorState);
+        } else if (pendingDraftId.isNotEmpty && pendingDraftId == row.id) {
+          _draftHelper.clear();
+          if (_editorOpen && _isDraftDirty) {
+            _draftHelper.flushNow();
+          }
         }
         _snack(context.tr('nm_deleted'));
       } on _UserFacing catch (e) {
@@ -1792,7 +1799,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
             key: const ValueKey('addScheduledPush'),
             icon: const Icon(Icons.add),
             label: Text(context.tr('addScheduledPush')),
-            onPressed: full || _editorOpen ? null : () => _openEditor(),
+            onPressed: full || _editorOpen || _saving || _actionGuard.isBusy ? null : () => _openEditor(),
           ),
           Text(context.tr('nm_countOf20', {'n': _digits('${rows.length}')}), style: TextStyle(color: context.pal.muted, fontSize: 12.5)),
         ],
@@ -1954,14 +1961,14 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                 key: ValueKey('edit-${row.id}'),
                 icon: const Icon(Icons.edit_outlined, size: 18),
                 label: Text(context.tr('nm_edit')),
-                onPressed: () => _openEditor(row: row),
+                onPressed: (_saving || _actionGuard.isBusy) ? null : () => _openEditor(row: row),
               ),
             if (canRetry)
               TextButton.icon(
                 key: ValueKey('retry-${row.id}'),
                 icon: const Icon(Icons.replay, size: 18),
                 label: Text(context.tr('cloneForRetry')),
-                onPressed: () => _openEditor(row: row, retry: true),
+                onPressed: (_saving || _actionGuard.isBusy) ? null : () => _openEditor(row: row, retry: true),
               ),
             if (_schedule.canDeleteRow(row.id))
               TextButton.icon(
