@@ -17,6 +17,7 @@ import 'package:church_portal/ui/pages/home_page.dart';
 import 'package:church_portal/ui/pages/mass_schedule_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:church_portal/ui/widgets/cards.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart' show PosterFilterPill;
 import 'package:church_portal/ui/widgets/today_widgets.dart';
 import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:flutter/services.dart';
@@ -206,7 +207,7 @@ void main() {
       expect(find.text('Youth Meeting'), findsOneWidget);
       expect(find.text('Church Choir'), findsNothing);
 
-      final chips = find.byType(ChoiceChip);
+      final chips = find.byType(PosterFilterPill);
       await tester.tap(chips.at(1));
       await tester.pumpAndSettle();
       expect(router.routeInformationProvider.value.uri.toString(), '/church-activities?lang=en&category=choir');
@@ -226,7 +227,7 @@ void main() {
       expect(find.text('Primary class'), findsOneWidget);
       expect(find.text('Youth meeting'), findsNothing);
 
-      final chips = find.byType(ChoiceChip);
+      final chips = find.byType(PosterFilterPill);
       await tester.tap(chips.at(2));
       await tester.pumpAndSettle();
       expect(router.routeInformationProvider.value.uri.toString(), '/church-education?lang=en&filter=youthGraduates');
