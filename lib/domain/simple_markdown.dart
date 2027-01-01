@@ -62,7 +62,7 @@ String? safeLinkTarget(String raw) {
 }
 
 final _bulletRe = RegExp(r'^(\s*)[-*+•·]\s+(.*)$');
-final _numberRe = RegExp(r'^(\s*)(\d{1,3})[.)]\s+(.*)$');
+final _numberRe = RegExp(r'^(\s*)([0-9٠-٩۰-۹]{1,3})[.)]\s+(.*)$');
 final _headingRe = RegExp(r'^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$');
 final _hrRe = RegExp(r'^\s*([-*_])(\s*\1){2,}\s*$');
 final _htmlTagRe = RegExp(r'</?[A-Za-z][A-Za-z0-9-]*(\s[^<>]*)?/?>');
@@ -990,7 +990,9 @@ String _serializeBlock(MdBlock block, {required String origin}) {
   return switch (block.kind) {
     MdBlockKind.heading || MdBlockKind.paragraph => body,
     MdBlockKind.bullet => '$pad• $body',
-    MdBlockKind.numbered => '$pad${normalizeDigits(block.marker)} $body',
+    MdBlockKind.numbered => block.marker.trim().isEmpty
+        ? '$pad$body'
+        : '$pad${formatWesternBidi(block.marker)} $body',
   };
 }
 
