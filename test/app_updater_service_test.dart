@@ -1496,6 +1496,31 @@ void main() {
       expect(captured.single.$2['source'], 'download');
     });
 
+    test('downloadUpdate reports HTTP 500 even when asset URL contains connectivity marker', () async {
+      final captured = <(Object, Map<String, String>)>[];
+      ErrorReporting.debugSink = (err, _, tags) => captured.add((err, tags));
+      testServer.listen((HttpRequest request) {
+        request.response
+          ..statusCode = HttpStatus.internalServerError
+          ..close();
+      });
+
+      final updater = AppUpdater(cacheDirectory: tempDir);
+      final asset = ApkAsset(
+        url: 'http://${testServer.address.host}:${testServer.port}/offline/church-portal.apk',
+        sha256: sampleSha256,
+        size: samplePayload.length,
+      );
+
+      await expectLater(
+        updater.downloadUpdate(asset, build: 307).drain(),
+        throwsA(isA<HttpException>()),
+      );
+      expect(captured, hasLength(1));
+      expect(captured.single.$1, isA<HttpException>());
+      expect(captured.single.$2, containsPair('source', 'download'));
+    });
+
     test('installApk, signature mismatch, and verifyApkSignature each emit one scrubbed event without duplicates',
         () async {
       final captured = <(Object, Map<String, String>)>[];

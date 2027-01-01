@@ -199,7 +199,9 @@ class PlatformAppUpdater {
 
   static bool _isConnectivityError(Object error) {
     if (error is SocketException || error is TimeoutException) return true;
-    final text = error.toString().toLowerCase();
+    if (error is _DownloadHttpStatusException) return false;
+    final raw = error is HttpException ? error.message : error.toString();
+    final text = raw.toLowerCase();
     return _connectivityErrorMarkers.any(text.contains);
   }
 
@@ -540,7 +542,7 @@ class PlatformAppUpdater {
 
       final bool serverAcceptsRange = response.statusCode == HttpStatus.partialContent;
       if (response.statusCode != HttpStatus.ok && response.statusCode != HttpStatus.partialContent) {
-        throw HttpException(
+        throw _DownloadHttpStatusException(
           'Download failed with status ${response.statusCode}: ${response.reasonPhrase}',
           uri: uri,
         );
@@ -721,6 +723,21 @@ class PlatformAppUpdater {
       await prefs.setInt(dismissedKey, build);
     } catch (_) {}
   }
+}
+
+class _DownloadHttpStatusException implements HttpException {
+  @override
+  final String message;
+
+  @override
+  final Uri? uri;
+
+  const _DownloadHttpStatusException(this.message, {this.uri});
+
+  @override
+  String toString() => uri == null
+      ? 'HttpException: $message'
+      : 'HttpException: $message, uri = $uri';
 }
 
 class _DigestAccumulator implements Sink<Digest> {
