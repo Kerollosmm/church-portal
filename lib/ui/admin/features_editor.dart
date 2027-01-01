@@ -26,6 +26,7 @@ import 'features_editor_shared.dart';
 import 'features_home_anchors.dart';
 import 'responsive_layout.dart';
 import 'save_diff.dart';
+import 'screen_header.dart';
 import 'state_switch.dart';
 
 /// Section on/off switches, home layout, unified Hero (including `heroImageUrl`
@@ -1113,9 +1114,14 @@ class FeaturesEditorState extends State<FeaturesEditor>
       );
 
   Widget _tabList(List<Widget> children) => AdminKeepAliveTab(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final inset = adminHorizontalInset(constraints.maxWidth, maxWidth: 820);
+            return SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(16 + inset, 16, 16 + inset, 100),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+            );
+          },
         ),
       );
 

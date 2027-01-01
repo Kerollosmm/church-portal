@@ -220,9 +220,10 @@ mixin FeaturesEditorMixin<T extends StatefulWidget> on State<T>
 /// (`AppearanceEditor`, `BannerEditor`, and `FeaturesEditor`).
 ///
 /// Wraps [UnsavedGuard], [Scaffold], [UnsavedBar] (`Key('features-save')`),
-/// [Form], centered `ConstrainedBox(maxWidth: 820)`, [AdminScreenHeader],
-/// optional leading banner, `updatedBy` metadata, `Key('editor-revert-last-save')`
-/// revert button, draft restore banner, and validation error summary.
+/// [Form], a full-width scroll view centered at `maxWidth: 820` via
+/// [adminHorizontalInset], [AdminScreenHeader], optional leading banner,
+/// `updatedBy` metadata, `Key('editor-revert-last-save')` revert button,
+/// draft restore banner, and validation error summary.
 class FeaturesEditorScaffold extends StatelessWidget {
   final bool dirty;
   final bool saving;
@@ -295,12 +296,7 @@ class FeaturesEditorScaffold extends StatelessWidget {
         ),
         body: Form(
           key: formKey,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 820),
-              child: _buildScrollBody(context),
-            ),
-          ),
+          child: _buildScrollBody(context),
         ),
       ),
     );
@@ -308,36 +304,47 @@ class FeaturesEditorScaffold extends StatelessWidget {
 
   Widget _buildScrollBody(BuildContext context) {
     final headerWidgets = _buildHeaderWidgets(context);
-    if (pinnedHeaderSliver != null && tabBody != null) {
-      return NestedScrollView(
-        controller: scrollController,
-        headerSliverBuilder: (context, _) => [
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: headerWidgets,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final inset = adminHorizontalInset(constraints.maxWidth, maxWidth: 820);
+        if (pinnedHeaderSliver != null && tabBody != null) {
+          return NestedScrollView(
+            controller: scrollController,
+            headerSliverBuilder: (context, _) => [
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(16 + inset, 16, 16 + inset, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: headerWidgets,
+                  ),
+                ),
               ),
-            ),
-          ),
-          pinnedHeaderSliver!,
-        ],
-        body: tabBody!,
-      );
-    }
-    return ListView(
-      controller: scrollController,
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-      children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+              if (inset > 0)
+                SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: inset),
+                  sliver: pinnedHeaderSliver!,
+                )
+              else
+                pinnedHeaderSliver!,
+            ],
+            body: tabBody!,
+          );
+        }
+        return ListView(
+          controller: scrollController,
+          padding: EdgeInsets.fromLTRB(16 + inset, 16, 16 + inset, 100),
           children: [
-            ...headerWidgets,
-            ...?children,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ...headerWidgets,
+                ...?children,
+              ],
+            ),
           ],
-        ),
-      ],
+        );
+      },
     );
   }
 

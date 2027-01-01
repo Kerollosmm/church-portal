@@ -635,8 +635,8 @@ void main() {
       await tester.tap(saveBtn);
       await tester.pumpAndSettle();
 
-      // Since _draft.targets == 'all' and _draft.soon == true, dialog shows nm_sendToAllBtn («ابعت للكل»)
-      expect(find.text('ابعت للكل'), findsOneWidget);
+      // Since _draft.targets == 'all' and _draft.soon == true, dialog shows nm_sendToAllBtn («إرسال للجميع»)
+      expect(find.text('إرسال للجميع'), findsOneWidget);
     });
   });
 

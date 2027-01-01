@@ -318,7 +318,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('قداس الجمعة'), findsNothing);
       expect(find.textContaining('قداس السبت'), findsNothing);
-      expect(find.textContaining('مفيش قداسات معتادة مسجلة'), findsOneWidget);
+      expect(find.textContaining('لا توجد قداسات معتادة مسجلة'), findsOneWidget);
     });
 
     testWidgets('DocEditor replacesDayPreview omits regular masses when seasonal liturgy belongs to inactive season', (tester) async {
@@ -371,7 +371,7 @@ void main() {
 
       expect(find.byKey(const ValueKey('replacesDayPreview')), findsOneWidget);
       expect(find.textContaining('قداس الجمعة'), findsNothing);
-      expect(find.textContaining('مفيش قداسات معتادة مسجلة'), findsOneWidget);
+      expect(find.textContaining('لا توجد قداسات معتادة مسجلة'), findsOneWidget);
     });
 
     testWidgets('DocEditor replacesDayPreview explains when replacing liturgy is hidden and ignores soft-deleted masses',

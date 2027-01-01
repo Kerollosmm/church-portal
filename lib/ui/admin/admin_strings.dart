@@ -1,4 +1,5 @@
 import '../../core/l10n.dart';
+import 'admin_bulk_strings.dart';
 import 'admin_schedule_filters.dart';
 import 'admin_season_strings.dart';
 import 'admin_settings_strings.dart';
@@ -28,13 +29,13 @@ const Map<String, List<String>> adminStrings = {
   'switch_nav_on': ['ظاهر في القائمة', 'In navigation'],
   'switch_nav_off': ['مخفي من القائمة', 'Not in navigation'],
   // Liturgy preview for replacesDay (Packet P1-10)
-  'replacesPreviewHeadingDate': ['القداسات دي مش هتظهر يوم {d}:', 'These regular masses will not be shown on {d}:'],
-  'replacesPreviewHeadingWeekday': ['القداسات دي مش هتظهر يوم {w}:', 'These regular masses will not be shown on {w}:'],
-  'replacesPreviewHeadingFallback': ['القداسات دي مش هتظهر في اليوم المحدد:', 'These regular masses will not be shown on the selected day:'],
-  'replacesPreviewEmpty': ['مفيش قداسات معتادة مسجلة في اليوم ده', 'No regular masses scheduled on this day'],
+  'replacesPreviewHeadingDate': ['لن تظهر هذه القداسات المعتادة يوم {d}:', 'These regular masses will not be shown on {d}:'],
+  'replacesPreviewHeadingWeekday': ['لن تظهر هذه القداسات المعتادة يوم {w}:', 'These regular masses will not be shown on {w}:'],
+  'replacesPreviewHeadingFallback': ['لن تظهر هذه القداسات المعتادة في اليوم المحدد:', 'These regular masses will not be shown on the selected day:'],
+  'replacesPreviewEmpty': ['لا توجد قداسات معتادة مسجلة في هذا اليوم', 'No regular masses scheduled on this day'],
   'replacesPreviewNoDay': ['حدد تاريخ أو يوم لمعاينة القداسات المعتادة', 'Select a date or weekday to preview replaced masses'],
   'replacesPreviewHidden': [
-    'القداس مخفي حاليًا — مش هيستبدل أي قداسات لحد ما يتفعل ظهوره',
+    'القداس مخفي حاليًا — لن يحلّ محل أي قداسات حتى يُفعَّل ظهوره',
     'Hidden right now — will not replace regular masses until shown',
   ],
   // Admin status & session policy (PR 3C / Packets P1-12, P1-13)
@@ -54,7 +55,7 @@ const Map<String, List<String>> adminStrings = {
   'clearEndDate': ['إزالة تاريخ الانتهاء', 'Clear end date'],
   'adminStoppedAccount': ['تم إيقاف هذا الحساب مؤقتًا من مالك اللوحة.', 'This admin account is currently paused by an owner.'],
   'adminExpiredAccount': ['انتهت صلاحية هذا الحساب المؤقت.', 'This temporary admin access has expired.'],
-  'rememberMe': ['افتكرني (جهاز شخصي)', 'Remember me (personal device)'],
+  'rememberMe': ['تذكّرني (جهاز شخصي)', 'Remember me (personal device)'],
   'adminSignInSubtitle': [
     'مخصص لخدام الكنيسة لإدارة المواعيد والتنويهات',
     'For parish servants managing schedules and notices',
@@ -63,9 +64,9 @@ const Map<String, List<String>> adminStrings = {
   'adminHidePassword': ['إخفاء كلمة المرور', 'Hide password'],
   'emailRequired': ['أدخل البريد الإلكتروني', 'Enter your email'],
   'passwordRequired': ['أدخل كلمة المرور', 'Enter your password'],
-  'sessionWarnTitle': ['هتخرج تلقائيًا بعد {s} ثانية', 'Signing out in {s} seconds'],
-  'sessionWarnBody': ['مفيش نشاط بقالك شوية. عايز تفضل مسجّل؟', 'No activity for a while. Stay signed in?'],
-  'staySignedIn': ['خليك مسجّل', 'Stay signed in'],
+  'sessionWarnTitle': ['سيتم تسجيل خروجك تلقائيًا بعد {s} ثانية', 'Signing out in {s} seconds'],
+  'sessionWarnBody': ['لم يُسجَّل نشاط منذ فترة. هل تريد البقاء مسجّلًا؟', 'No activity for a while. Stay signed in?'],
+  'staySignedIn': ['البقاء مسجّلًا', 'Stay signed in'],
   // Custom pages, auto-slug, templates & unified sections (PR 3D / Packets P1-14..P1-18)
   'advancedGroup': ['متقدم', 'Advanced'],
   'addPageTitle': ['إضافة صفحة جديدة', 'Add a new page'],
@@ -104,7 +105,7 @@ const Map<String, List<String>> adminStrings = {
     'الروابط يجب أن تبدأ بـ https:// فقط (ممنوع http:// أو الروابط غير الآمنة)',
     'Links must use https:// only (http:// and unsafe URL schemes are not allowed)',
   ],
-  'emptySectionsPrompt': ['مفيش أقسام لسه · + أضف أول قسم', 'No sections yet · + Add first section'],
+  'emptySectionsPrompt': ['لا توجد أقسام بعد · + أضف أول قسم', 'No sections yet · + Add first section'],
   'addFirstSection': ['أضف أول قسم', 'Add first section'],
   'addSectionItem': ['إضافة عنصر', 'Add item'],
   'addQuickCard': ['بطاقة سريعة', 'Quick card'],
@@ -112,24 +113,24 @@ const Map<String, List<String>> adminStrings = {
   'addFullPage': ['صفحة كاملة', 'Full page'],
   'addFullPageHint': ['صفحة كاملة بالفقرات والصور مرتبطة بهذا القسم', 'A full page with blocks and images linked to this section'],
   'addFullPageDisabledHint': [
-    'قسم الصفحات المخصصة مقفول حاليًا — فعّله من إعدادات الأقسام لإضافة صفحات كاملة',
+    'قسم الصفحات المخصصة متوقف حاليًا — فعّله من إعدادات الأقسام لإضافة صفحات كاملة',
     'Custom pages are currently off — enable them in Section settings to add full pages',
   ],
-  'customPagesOffTag': ['الصفحات المخصصة مقفولة', 'Custom pages off'],
+  'customPagesOffTag': ['الصفحات المخصصة متوقفة', 'Custom pages off'],
   'dateTimeFormatHint': ['سنة-شهر-يوم ساعة:دقيقة', 'YYYY-MM-DD HH:MM'],
   'suggestInTwoHours': ['بعد ساعتين', 'In 2 hours'],
-  'sectionEmptyItems': ['مفيش عناصر في القسم ده لسه', 'No items in this section yet'],
+  'sectionEmptyItems': ['لا توجد عناصر في هذا القسم بعد', 'No items in this section yet'],
   'unassignedItems': ['عناصر بدون قسم', 'Unassigned items'],
-  'opt_placement_link': ['لينك بس', 'Link only'],
-  'opt_placement_link_hint': ['الصفحة ليها لينك، ومش ظاهرة في القوايم.', 'The page has a link, and is not shown in menus.'],
-  'opt_placement_nav': ['في القايمة', 'In the menu'],
-  'opt_placement_nav_hint': ['تظهر في قايمة الموقع.', 'Shown in the site menu.'],
-  'opt_placement_section': ['جوه قسم', 'Inside a section'],
-  'opt_placement_section_hint': ['تظهر جوه قسم تختاره.', 'Shown inside a section you choose.'],
+  'opt_placement_link': ['برابط فقط', 'Link only'],
+  'opt_placement_link_hint': ['تُفتح الصفحة عبر رابطها فقط، ولا تظهر في القوائم.', 'The page has a link, and is not shown in menus.'],
+  'opt_placement_nav': ['في القائمة', 'In the menu'],
+  'opt_placement_nav_hint': ['تظهر في قائمة الموقع.', 'Shown in the site menu.'],
+  'opt_placement_section': ['داخل قسم', 'Inside a section'],
+  'opt_placement_section_hint': ['تظهر داخل قسم تختاره.', 'Shown inside a section you choose.'],
   'switch_featured_on': ['مميزة في الرئيسية', 'Featured on Home'],
   'switch_featured_off': ['عادية', 'Standard'],
-  'emptyBlockSnippet': ['(فاضي)', '(empty)'],
-  'emptyHiddenFromVisitors': ['فاضي، مش ظاهر للزوار', 'Empty, hidden from visitors'],
+  'emptyBlockSnippet': ['(فارغ)', '(empty)'],
+  'emptyHiddenFromVisitors': ['فارغ، غير ظاهر للزوار', 'Empty, hidden from visitors'],
   'collapseBlock': ['طي الفقرة', 'Collapse block'],
   'expandBlock': ['توسيع الفقرة', 'Expand block'],
   'collapseMethod': ['طي وسيلة التحويل', 'Collapse transfer method'],
@@ -313,7 +314,7 @@ const Map<String, List<String>> adminStrings = {
     'Cannot save notification or push settings from a non-production environment.',
   ],
   'nm_vapidHint': [
-    'من Firebase Console ← Project settings ← Cloud Messaging ← Web Push certificates. اتركه فارغًا إن لم يتوفر بعد (لن تعمل إشعارات المتصفح و iPhone بدونه).',
+    'يُحصل عليه من إعدادات إشعارات الويب لدى المسؤول التقني. اتركه فارغًا إن لم يتوفر بعد (لن تعمل إشعارات المتصفح و iPhone بدونه).',
     'From Firebase Console → Project settings → Cloud Messaging → Web Push certificates. Leave empty if not available yet (browser & iPhone push need it).',
   ],
   'nm_errVapid': [
@@ -326,7 +327,7 @@ const Map<String, List<String>> adminStrings = {
   ],
   'attentionTitle': ['محتاج انتباهك', 'Needs your attention'],
   'attentionAllClear': [
-    'كل شيء تمام — مفيش حاجة محتاجة تدخل دلوقتي ✓',
+    'كل شيء على ما يرام — لا يوجد ما يحتاج إلى تدخل الآن ✓',
     'All clear — nothing needs your attention right now ✓',
   ],
   'att_newMessages': ['{n} رسالة جديدة محتاجة رد', '{n} visitor message(s) waiting for a reply'],
@@ -337,7 +338,7 @@ const Map<String, List<String>> adminStrings = {
   ],
   'att_unconfirmedBreakdown': ['منها {c} في {sec}', 'Includes {c} in {sec}'],
   'att_streamWithoutLink': [
-    'البث المباشر شغال بدون رابط — أضف الرابط أو أوقف الشريط',
+    'البث المباشر مُفعَّل بدون رابط — أضف الرابط أو أوقف الشريط',
     'Live stream banner is on with no link — add a link or turn it off',
   ],
   'att_missingEnglish': ['{n} عنصر ناقص ترجمته الإنجليزية', '{n} item(s) missing English text'],
@@ -357,15 +358,15 @@ const Map<String, List<String>> adminStrings = {
   'task_donations': ['إدارة التبرعات', 'Manage donations'],
   'alertPublishReady': ['سيظهر للزوار فور الحفظ', 'Will show to visitors on save'],
   'alertPublishHiddenBoth': [
-    'التنويه مخفي عن الزوار حاليًا: «مُفعّل» و«ظاهر في الموقع» مغلقان.',
+    'التنويه مخفي عن الزوار حاليًا: «مُفعّل» غير مفعّل و«ظاهر في الموقع» مخفي.',
     'This alert is hidden from visitors: both Active and Visible on the site are off.',
   ],
   'alertPublishHiddenInactive': [
-    'التنويه مخفي عن الزوار حاليًا: «مُفعّل» مغلق — فعّله للنشر.',
+    'التنويه مخفي عن الزوار حاليًا: «مُفعّل» غير مفعّل — فعّله للنشر.',
     'This alert is hidden from visitors: Active is off — turn it on to publish.',
   ],
   'alertPublishHiddenInvisible': [
-    'التنويه مخفي عن الزوار حاليًا: «ظاهر في الموقع» مغلق — افتحه للنشر.',
+    'التنويه مخفي عن الزوار حاليًا: «ظاهر في الموقع» مخفي — أظهره للنشر.',
     'This alert is hidden from visitors: Visible on the site is off — turn it on to publish.',
   ],
   'alertUrgencyLabel': ['درجة الأهمية السريعة', 'Quick urgency preset'],
@@ -386,11 +387,11 @@ const Map<String, List<String>> adminStrings = {
   'looseDateDayNone': ['بدون يوم', 'No day'],
   'looseDateHint': ['اكتب السنة أو اختر من التقويم', 'Type a year or pick from the calendar'],
   // Phase 3G: error summary banner & English toggle (P2-27a, P2-27b)
-  'errSummaryOne': ['فيه حقل واحد محتاج تصحيح', '1 field needs fixing'],
-  'errSummaryTwo': ['فيه حقلين محتاجين تصحيح', '2 fields need fixing'],
-  'errSummaryFew': ['فيه {n} حقول محتاجة تصحيح', '{n} fields need fixing'],
-  'errSummaryMany': ['فيه {n} حقل محتاج تصحيح', '{n} fields need fixing'],
-  'panelNeedsFix': ['محتاج تصحيح', 'Needs fixing'],
+  'errSummaryOne': ['يوجد حقل واحد يحتاج إلى تصحيح', '1 field needs fixing'],
+  'errSummaryTwo': ['يوجد حقلان يحتاجان إلى تصحيح', '2 fields need fixing'],
+  'errSummaryFew': ['توجد {n} حقول تحتاج إلى تصحيح', '{n} fields need fixing'],
+  'errSummaryMany': ['يوجد {n} حقلًا يحتاج إلى تصحيح', '{n} fields need fixing'],
+  'panelNeedsFix': ['يحتاج إلى تصحيح', 'Needs fixing'],
   'englishEnabledSwitch': ['النسخة الإنجليزية', 'English version'],
   'englishEnabledHint': [
     'عند الإيقاف تختفي الحقول الإنجليزية في لوحة الإدارة وزر اللغة من الموقع دون مسح البيانات الإنجليزية المحفوظة.',
@@ -422,7 +423,7 @@ const Map<String, List<String>> adminStrings = {
   'blockHeadingRequired': ['عنوان الفقرة (عربي) مطلوب.', 'Heading text (Arabic) is required.'],
   // Phase 4 PR1: a cover image with a bad link blocks the save (never dropped
   // silently); the message names both fixes so the admin can choose.
-  'invalidCoverImage': ['لينك الصورة مش صالح — صلّح اللينك أو امسح الصورة.', 'Invalid image link — fix the link or remove the image.'],
+  'invalidCoverImage': ['رابط الصورة غير صالح — صحّح الرابط أو احذف الصورة.', 'Invalid image link — fix the link or remove the image.'],
   // Neutral delete wording shared by collection lists and inbox (`SoftDeleteUndo`).
   'deletedItemUndo': [
     'تم نقل «{n}» إلى المحذوفات مؤخرًا (يُحذف نهائيًا بعد 30 يومًا)',
@@ -436,12 +437,12 @@ const Map<String, List<String>> adminStrings = {
   'builtInSectionTag': ['قسم أساسي', 'Built-in section'],
   // Phase 4 PR3: unsaved page preview & page duplication
   'previewPage': ['معاينة', 'Preview'],
-  'previewUnsavedBanner': ['معاينة، مش محفوظة', 'Preview — not saved'],
+  'previewUnsavedBanner': ['معاينة غير محفوظة', 'Preview — not saved'],
   'previewHiddenBadge': ['مخفية عن الزوار', 'Hidden from visitors'],
   'previewScheduledBadge': ['مجدولة للنشر لاحقًا', 'Scheduled for later'],
   'previewExpiredBadge': ['انتهت فترة عرضها', 'Schedule expired'],
   'previewHiddenBlocksBadge': [
-    'تم إخفاء {n} فقرة (رابط غير متاح أو قسم معطّل)',
+    'تم إخفاء {n} فقرة (رابط غير متاح أو قسم متوقف)',
     '{n} block(s) hidden (unavailable link or disabled section)',
   ],
   'addBlockCount': ['إضافة فقرة ({n}/{max})', 'Add block ({n}/{max})'],
@@ -459,11 +460,11 @@ const Map<String, List<String>> adminStrings = {
     'Combined notes and notice exceed 4,000 characters.',
   ],
   'previewUntitled': ['صفحة بدون عنوان', 'Untitled page'],
-  'previewEmptyContent': ['مفيش فقرات في الصفحة دي لسه', 'No content blocks in this page yet'],
-  'previewLinkDisabled': ['الرابط في المعاينة معطّل: {url}', 'Link is disabled in preview: {url}'],
+  'previewEmptyContent': ['لا توجد فقرات في هذه الصفحة بعد', 'No content blocks in this page yet'],
+  'previewLinkDisabled': ['الرابط غير مفعّل في المعاينة: {url}', 'Link is disabled in preview: {url}'],
   'duplicate': ['تكرار', 'Duplicate'],
   'duplicateDroppedImage': [
-    'اتنسخت الصفحة من غير صورة الغلاف المرفوعة، ارفع صورة جديدة لو عايز.',
+    'تم نسخ الصفحة بدون صورة الغلاف المرفوعة، ويمكنك رفع صورة جديدة إذا أردت.',
     'Duplicated without the uploaded hero image — you can upload a new one.',
   ],
   // Phase 4 PR4A: custom page list block editor
@@ -475,14 +476,14 @@ const Map<String, List<String>> adminStrings = {
   'listItemArLabel': ['العنصر (عربي)', 'Item (Arabic)'],
   'listItemEnLabel': ['العنصر (إنجليزي)', 'Item (English)'],
   'addListItem': ['إضافة عنصر', 'Add item'],
-  'blockListEmpty': ['القائمة لازم يكون فيها عنصر واحد على الأقل.', 'List must have at least one item.'],
-  'blockListItemRequired': ['كل عنصر في القائمة لازم يكون له نص عربي.', 'Every list item needs Arabic text.'],
+  'blockListEmpty': ['يجب أن تحتوي القائمة على عنصر واحد على الأقل.', 'List must have at least one item.'],
+  'blockListItemRequired': ['يجب أن يحتوي كل عنصر في القائمة على نص عربي.', 'Every list item needs Arabic text.'],
   'blockListTooMany': ['الحد الأقصى للقائمة 20 عنصر.', 'List can have at most 20 items.'],
   'blockListItemTooLong': ['نص العنصر طويل عن الحد المسموح (200 حرف).', 'List item exceeds 200 characters.'],
   // Phase 4 PR4B: custom page collapsible details block editor
   'opt_details': ['تفاصيل قابلة للفتح', 'Collapsible details'],
   'detailsHint': [
-    'بطاقة مقفولة يظهر فيها العنوان، ولما الزائر يضغط عليها تتفتح لعرض التفاصيل.',
+    'بطاقة مطوية يظهر فيها العنوان، وعندما يضغط عليها الزائر تُفتح لعرض التفاصيل.',
     'Collapsed card showing the summary title; expands to show details when tapped.',
   ],
   'detailsSummaryArLabel': ['العنوان الظاهر (عربي)', 'Summary (Arabic)'],
@@ -613,7 +614,7 @@ const Map<String, List<String>> adminStrings = {
   'discardChanges': ['لديك تعديلات غير محفوظة. هل تريد تجاهلها؟', 'You have unsaved changes. Discard them?'],
   'keepEditing': ['متابعة التعديل', 'Keep editing'],
   'discard': ['تجاهل', 'Discard'],
-  'unsavedBarText': ['فيه تعديلات مش محفوظة', 'Unsaved changes'],
+  'unsavedBarText': ['توجد تعديلات غير محفوظة', 'Unsaved changes'],
   'saveChanges': ['حفظ التغييرات', 'Save changes'],
   'addRow': ['إضافة صف', 'Add row'],
   'remove': ['إزالة', 'Remove'],
@@ -699,7 +700,7 @@ const Map<String, List<String>> adminStrings = {
   'invalidDate': ['تاريخ غير صحيح', 'Invalid date'],
   'outOfRange': ['القيمة خارج النطاق المسموح', 'Value out of range'],
   'endBeforeStart': ['وقت الانتهاء يجب أن يكون بعد البداية', 'The end must be after the start'],
-  'endSameAsStart': ['وقت الانتهاء لازم يختلف عن البداية', 'The end time must differ from the start time'],
+  'endSameAsStart': ['يجب أن يختلف وقت الانتهاء عن وقت البداية', 'The end time must differ from the start time'],
   'announceAfterStart': [
     'تاريخ الإعلان المبكر يجب أن يكون قبل بداية الموسم',
     'Announce date must be before the season starts',
@@ -780,9 +781,9 @@ const Map<String, List<String>> adminStrings = {
   'role_editor': ['محرر', 'Editor'],
   'you': ['أنت', 'you'],
   'ownerOnly': ['هذه الصفحة للمالك فقط', 'Owners only'],
-  'uidHelp': ['من Firebase Console ← Authentication ← Users', 'From Firebase Console → Authentication → Users'],
+  'uidHelp': ['احصل على معرّف الحساب من المسؤول التقني بعد إنشاء الحساب', 'From Firebase Console → Authentication → Users'],
   'adminsHelp': [
-    'لإضافة مشرف: أنشئ له مستخدمًا في Firebase Console ← Authentication ← Add user (بريد وكلمة مرور)، ثم انسخ الـUID وأضفه هنا. المحرر يعدّل كل المحتوى؛ المالك يدير المشرفين أيضًا. لا يمكنك تغيير صلاحياتك أو حذف نفسك.',
+    'لإضافة مشرف: ينشئ المسؤول التقني له حسابًا بالبريد الإلكتروني وكلمة المرور، ثم انسخ معرّف الحساب وأضفه هنا. المحرر يعدّل كل المحتوى؛ والمالك يدير المشرفين أيضًا. لا يمكنك تغيير صلاحياتك أو حذف نفسك.',
     'To add an admin: create a user in Firebase Console → Authentication → Add user (email + password), copy its UID and add it here. Editors can change all content; owners also manage admins. You cannot change or remove your own access.'
   ],
   'forgotPassword': ['نسيت كلمة المرور؟', 'Forgot password?'],
@@ -836,7 +837,7 @@ const Map<String, List<String>> adminStrings = {
   'editNotes': ['ملاحظات', 'Notes'],
   'bookingStatus': ['حالة الحجز', 'Booking status'],
   'status_new': ['جديد', 'New'],
-  'status_handled': ['تمت المتابعة', 'Handled'],
+  'status_handled': ['تمت متابعتها', 'Handled'],
   'status_contacted': ['تم التواصل', 'Contacted'],
   'status_confirmed': ['مؤكَّد', 'Confirmed'],
   'status_declined': ['مرفوض', 'Declined'],
@@ -951,11 +952,11 @@ const Map<String, List<String>> adminStrings = {
   'nm_testBody': ['هذا اختبار يظهر على جهازك أنت فقط', 'This test shows on your device only'],
   'nm_schedule': ['حفظ وجدولة', 'Save & schedule'],
   'nm_saveChanges': ['حفظ التعديل', 'Save changes'],
-  'nm_confirmSendAllSummary': ['هيتبعت لكل المشتركين دلوقتي: {t}', 'Will be sent to all subscribers now: {t}'],
-  'nm_confirmScheduleAllSummary': ['هيتبعت لكل المشتركين {when}: {t}', 'Will be sent to all subscribers {when}: {t}'],
-  'nm_confirmSendTargetSoonSummary': ['هيتبعت ({target}) دلوقتي: {t}', 'Will be sent to ({target}) now: {t}'],
-  'nm_confirmScheduleTargetSummary': ['هيتبعت ({target}) {when}: {t}', 'Will be sent to ({target}) {when}: {t}'],
-  'nm_sendToAllBtn': ['ابعت للكل', 'Send to all'],
+  'nm_confirmSendAllSummary': ['سيُرسل لجميع المشتركين الآن: {t}', 'Will be sent to all subscribers now: {t}'],
+  'nm_confirmScheduleAllSummary': ['سيُرسل لجميع المشتركين {when}: {t}', 'Will be sent to all subscribers {when}: {t}'],
+  'nm_confirmSendTargetSoonSummary': ['سيُرسل إلى ({target}) الآن: {t}', 'Will be sent to ({target}) now: {t}'],
+  'nm_confirmScheduleTargetSummary': ['سيُرسل إلى ({target}) {when}: {t}', 'Will be sent to ({target}) {when}: {t}'],
+  'nm_sendToAllBtn': ['إرسال للجميع', 'Send to all'],
   'nm_confirmScheduleBtn': ['تأكيد الجدولة', 'Confirm schedule'],
   'nm_sendNowBtn': ['إرسال الآن', 'Send now'],
   'nm_savedSoon': ['تم الحفظ — سيُرسل خلال 15–30 دقيقة.', 'Saved — it goes out within 15–30 minutes.'],
@@ -1084,7 +1085,7 @@ const Map<String, List<String>> adminStrings = {
     'You are offline — saving may fail until connection returns'
   ],
   'adminTimeoutError': [
-    'انتهت مهلة الاتصال — تأكد من الإنترنت وحاول تاني',
+    'انتهت مهلة الاتصال — تأكد من الإنترنت وحاول مرة أخرى',
     'Connection timed out — check your internet connection and try again.',
   ],
   'confirmChangeAdminRole': [
@@ -1093,7 +1094,7 @@ const Map<String, List<String>> adminStrings = {
   ],
   'changeRoleAction': ['تغيير الصلاحية', 'Change role'],
   'catDeletePagesWarn': [
-    'ستُفصل أيضًا الصفحات المرتبطة بهذا القسم ({p}) وتتحول إلى «لينك بس» دون حذفها:',
+    'ستُفصل أيضًا الصفحات المرتبطة بهذا القسم ({p}) وتتحول إلى «برابط فقط» دون حذفها:',
     'Its {p} linked page(s) will also be detached from this section and switched to "Link only" (not deleted):',
   ],
   'seasonReplaceDateOutsideWindow': [
@@ -1148,31 +1149,7 @@ const Map<String, List<String>> adminStrings = {
   'confirmSaveOtherField': ['إعداد آخر', 'Other setting'],
   'confirmSaveMore': ['و {n} تعديلات أخرى', 'and {n} more'],
   'themeOccasionsDiff': ['إعدادات الثيم والمناسبات', 'Theme & occasion schedule'],
-  // Bulk selection mode (CollectionListScreen & MessagesScreen)
-  'selectItems': ['تحديد', 'Select'],
-  'selectAll': ['تحديد الكل', 'Select all'],
-  'deselectAll': ['إلغاء تحديد الكل', 'Deselect all'],
-  'selectedCount': ['{n} محدد', '{n} selected'],
-  'selectItemLabel': ['تحديد {n}', 'Select {n}'],
-  'bulkShow': ['إظهار', 'Show'],
-  'bulkHide': ['إخفاء', 'Hide'],
-  'bulkConfirm': ['تأكيد', 'Confirm'],
-  'bulkShown': ['تم إظهار {n} عناصر', 'Shown {n} item(s)'],
-  'bulkHidden': ['تم إخفاء {n} عناصر', 'Hidden {n} item(s)'],
-  'bulkConfirmed': ['تم تأكيد {n} عناصر', 'Confirmed {n} item(s)'],
-  'bulkHandled': ['تمت متابعة {n} رسائل', 'Marked {n} message(s) handled'],
-  'deleteSelectedConfirm': [
-    'نقل {n} عناصر إلى المحذوفات مؤخرًا؟ يمكنك استرجاعها خلال 30 يومًا.',
-    'Move {n} item(s) to Recently Deleted? You can restore them for 30 days.',
-  ],
-  'deleteSelectedCatsConfirm': [
-    'حذف {n} أقسام؟ ستُخفى عناصرها ({c}) من الموقع ولن تُحذف، وتظهر تحت «عناصر بدون قسم».',
-    'Delete {n} section(s)? Their {c} item(s) are hidden from the site, never deleted, and stay under "Unassigned items".',
-  ],
-  'deleteSelectedMessagesConfirm': [
-    'نقل {n} رسائل إلى المحذوفات مؤخرًا؟ يمكنك استرجاعها خلال 30 يومًا.',
-    'Move {n} message(s) to Recently Deleted? You can restore them for 30 days.',
-  ],
+  ...adminBulkStrings,
   // #146: Recently Deleted trash bin (30-day retention)
   'restore': ['استرجاع', 'Restore'],
   'restored': ['تم الاسترجاع', 'Restored'],
@@ -1352,7 +1329,7 @@ const Map<String, List<String>> adminStrings = {
     'This section is currently empty with no visible items — add a visible item or page before sharing it with visitors.',
   ],
   'waWarnDisabledRoute': [
-    'الرابط يشير إلى قسم مقفول حاليًا في الإعدادات — لن يعمل مع الزوار حتى يُفعّل.',
+    'الرابط يشير إلى قسم متوقف حاليًا في الإعدادات — لن يعمل مع الزوار حتى يُفعّل.',
     'The link points to a section that is currently disabled — visitors cannot open it until enabled.',
   ],
   'waWarnPushNotSent': [
@@ -1388,11 +1365,11 @@ const Map<String, List<String>> adminStrings = {
   // P18-6b: preview images-off pill, banner conflicts, disabled-route badge & Home Layout R2 anchors
   'previewImagesOffBadge': ['الصور متوقفة في الإعدادات', 'Images turned off in settings'],
   'pageRouteDisabled': ['غير مفعّل', 'Disabled'],
-  'homeBannerDisabledNotice': ['شريط الإعلان مقفول حاليًا في صفحة «شريط الإعلان».', 'Announcement banner is currently turned off in "Announcement banner".'],
+  'homeBannerDisabledNotice': ['شريط الإعلان متوقف حاليًا في صفحة «شريط الإعلان».', 'Announcement banner is currently turned off in "Announcement banner".'],
   'homeBannerEmptyNotice': ['شريط الإعلان فارغ ولن يظهر للزوار حتى تكتب نصه.', 'Announcement banner has no text and will stay hidden until you add copy.'],
   'bannerHiddenInHomeNotice': ['شريط الإعلان مخفي في ترتيب الصفحة الرئيسية ولن يظهر للزوار.', 'Announcement banner is hidden in Home Layout and will not appear to visitors.'],
   'bannerEmptyTextNotice': ['الشريط مفعّل لكن بدون نص، لذا لن يظهر للزوار.', 'Banner is enabled but has no text, so it will not appear to visitors.'],
-  'bannerLinkDisabledRoute': ['الرابط الداخلي يشير إلى صفحة مقفولة حاليًا في الأقسام.', 'This internal link points to a page that is currently disabled in Sections.'],
+  'bannerLinkDisabledRoute': ['الرابط الداخلي يشير إلى صفحة متوقفة حاليًا في الأقسام.', 'This internal link points to a page that is currently disabled in Sections.'],
   'bannerLinkUnavailablePage': [
     'الصفحة المخصصة غير متاحة للزوار حاليًا (مخفية أو خارج الموعد المحدد أو محذوفة).',
     'This custom page is not currently live for visitors (hidden, outside its schedule, or deleted).',
@@ -1409,10 +1386,10 @@ const Map<String, List<String>> adminStrings = {
   'homeAnchorOpenToday': ['فتح اليوم والبث', 'Open Today'],
   'homeAnchorDiscoveryNote': ['عناصر تلقائية تظهر قبل أول قسم اكتشاف ظاهر (قصتنا، دليل الخدمات، أو الخريطة):', 'Automatic items shown before the first visible discovery block (Our story, Service directory, or Church map):'],
   'homeAnchorFeaturedPages': ['الصفحات المميزة', 'Featured custom pages'],
-  'homeAnchorFeaturedPagesOff': ['قسم الصفحات المخصصة مقفول حاليًا', 'Custom pages section is currently off'],
+  'homeAnchorFeaturedPagesOff': ['قسم الصفحات المخصصة متوقف حاليًا', 'Custom pages section is currently off'],
   'homeAnchorOpenPages': ['فتح الصفحات', 'Open pages'],
   'homeAnchorPatrons': ['شفعاء الكنيسة', 'Patron saints'],
-  'homeAnchorPatronsOff': ['قسم شفعاء الكنيسة مقفول حاليًا', 'Patron saints section is currently off'],
+  'homeAnchorPatronsOff': ['قسم شفعاء الكنيسة متوقف حاليًا', 'Patron saints section is currently off'],
   // Wave 3 PR 3C: banner WhatsApp share sheet warnings & preview AR/EN toggle
   'bannerWaShare': ['مشاركة على واتساب', 'Share on WhatsApp'],
   'bannerWaWarnUnsaved': [
@@ -1420,7 +1397,7 @@ const Map<String, List<String>> adminStrings = {
     'Unsaved changes — save the banner first so visitors see it on the site.',
   ],
   'bannerWaWarnDisabled': [
-    'شريط الإعلان مقفول حاليًا — لن يظهر للزوار على الموقع حتى تفعّله.',
+    'شريط الإعلان متوقف حاليًا — لن يظهر للزوار على الموقع حتى تفعّله.',
     'Banner is currently turned off — visitors will not see it on the site until enabled.',
   ],
   'bannerWaWarnHiddenInHome': [
@@ -1428,7 +1405,7 @@ const Map<String, List<String>> adminStrings = {
     'Banner is hidden in Home Layout and will not appear to visitors on the site.',
   ],
   'bannerWaWarnDisabledRoute': [
-    'الرابط الداخلي يشير إلى قسم مقفول حاليًا — سيتم استخدام رابط الصفحة الرئيسية في رسالة واتساب.',
+    'الرابط الداخلي يشير إلى قسم متوقف حاليًا — سيتم استخدام رابط الصفحة الرئيسية في رسالة واتساب.',
     'The internal link points to a disabled section — the home page link will be used in WhatsApp.',
   ],
   'bannerWaWarnInlineHint': [
@@ -1463,7 +1440,7 @@ const Map<String, List<String>> adminStrings = {
   'alertPreviewMediaInline': ['صورة مرفقة', 'Attached image'],
   'alertPreviewMediaUrl': ['صورة خارجية', 'External image'],
   'alertPreviewLinkDisabled': [
-    'الرابط يشير إلى صفحة أو قسم معطّل حاليًا — لن يظهر زر «اعرف المزيد» للزوار حتى يُفعّل.',
+    'الرابط يشير إلى صفحة أو قسم متوقف حاليًا — لن يظهر زر «اعرف المزيد» للزوار حتى يُفعّل.',
     'Link points to a disabled page or section — "Learn more" stays hidden until enabled.',
   ],
   'alertPreviewLinkInvalid': [

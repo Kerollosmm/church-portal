@@ -1454,9 +1454,9 @@ void main() {
       addTearDown(tester.view.reset);
       final litDef = collectionById('liturgies')!;
       const scenarios = [
-        (width: 320.0, locale: Locale('ar'), msg: 'وقت الانتهاء لازم يختلف عن البداية'),
+        (width: 320.0, locale: Locale('ar'), msg: 'يجب أن يختلف وقت الانتهاء عن وقت البداية'),
         (width: 400.0, locale: Locale('en'), msg: 'The end time must differ from the start time'),
-        (width: 1400.0, locale: Locale('ar'), msg: 'وقت الانتهاء لازم يختلف عن البداية'),
+        (width: 1400.0, locale: Locale('ar'), msg: 'يجب أن يختلف وقت الانتهاء عن وقت البداية'),
       ];
       for (final s in scenarios) {
         tester.view.physicalSize = Size(s.width, 1600);

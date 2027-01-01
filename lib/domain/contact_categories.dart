@@ -37,7 +37,7 @@ class MessageStatus {
   static const confirmed = 'confirmed';
   static const declined = 'declined';
   static const all = [newMsg, handled, contacted, confirmed, declined];
-  static const booking = [newMsg, contacted, confirmed, declined];
+  static const booking = [newMsg, contacted, confirmed, declined, handled];
   static const plain = [newMsg, handled];
 }
 
@@ -389,9 +389,23 @@ bool messageIsOpen(Map<String, dynamic> m) {
 }
 
 /// Target status when bulk-marking inbox messages as handled, or `null` for
-/// hall bookings whose status set ([MessageStatus.booking]) excludes `handled`.
+/// already-closed messages (`handled`, `confirmed`, or `declined`).
 String? bulkHandledStatusForMessage(Map<String, dynamic> m, {ContactSettings? settings, ContactCategory? category}) =>
-    isBookingMessage(m, settings: settings, category: category) ? null : MessageStatus.handled;
+    messageIsOpen(m) ? MessageStatus.handled : null;
+
+/// Target status when bulk-updating selected hall bookings to [targetStatus],
+/// or `null` when [m] is not a hall booking or already has [targetStatus].
+String? bulkBookingStatusForMessage(
+  Map<String, dynamic> m,
+  String targetStatus, {
+  ContactSettings? settings,
+  ContactCategory? category,
+}) {
+  if (!MessageStatus.booking.contains(targetStatus)) return null;
+  if (!isBookingMessage(m, settings: settings, category: category)) return null;
+  final current = (m['status'] ?? MessageStatus.newMsg).toString();
+  return current == targetStatus ? null : targetStatus;
+}
 
 /// Resolves the `/contact` deep link for hall bookings from [settings],
 /// respecting [weddingBookingOff] (ADR-042). Returns `null` when no visible
