@@ -2037,6 +2037,283 @@ void main() {
 
       expect(find.byKey(const ValueKey('openItem-c-empty'), skipOffstage: false), findsNothing);
     });
+
+    testWidgets(
+      'CollectionListScreen passes linkTargetStatuses and preview slugs to entries editor and reuses _lastDocs',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final now = DateTime.utc(2026, 12, 16, 12);
+        var entriesReads = 0;
+        final repo = _CountingGetActiveOnceBackend(
+          onRead: (col) {
+            if (col == 'entries') entriesReads++;
+          },
+          initialCollections: {
+            'pages': [
+              AdminDoc('p-live', {'slug': 'live-page', 'titleAr': 'صفحة نشطة', 'visible': true, 'order': 0}),
+              AdminDoc('p-hidden', {'slug': 'hidden-page', 'titleAr': 'صفحة مخفية', 'visible': false, 'order': 1}),
+              AdminDoc('p-sched', {
+                'slug': 'sched-page',
+                'titleAr': 'صفحة مجدولة',
+                'visible': true,
+                'startsAt': now.add(const Duration(hours: 2)),
+                'order': 2,
+              }),
+              AdminDoc('p-exp', {
+                'slug': 'exp-page',
+                'titleAr': 'صفحة منتهية',
+                'visible': true,
+                'endsAt': now.subtract(const Duration(minutes: 10)),
+                'order': 3,
+              }),
+            ],
+            'categories': const [
+              AdminDoc('c-live', {'slug': 'live-cat', 'nameAr': 'قسم نشط', 'visible': true, 'order': 0}),
+              AdminDoc('c-empty', {'slug': 'empty-cat', 'nameAr': 'قسم فارغ', 'visible': true, 'order': 1}),
+            ],
+            'entries': [
+              AdminDoc('e1', {
+                'titleAr': 'عنصر للاختبار',
+                'categoryId': 'c-live',
+                'visible': true,
+                'order': 0,
+              }),
+            ],
+          },
+          initialDocs: {
+            'settings/features': {
+              'sections': {Sections.schedule: false},
+            },
+          },
+        );
+
+        await tester.pumpWidget(adminTestApp(
+          CollectionListScreen(def: _col('entries'), repo: repo, now: () => now),
+          locale: const Locale('ar'),
+        ));
+        await tester.pumpAndSettle();
+
+        entriesReads = 0;
+        await tester.tap(find.text('عنصر للاختبار'));
+        await tester.pumpAndSettle();
+
+        // Uncapped entries screen reuses _lastDocs without extra getActiveOnce('entries').
+        expect(entriesReads, 0);
+
+        final editor = tester.widget<DocEditor>(find.byType(DocEditor));
+        expect(editor.previewPageSlugs, {'live-page'});
+        expect(editor.previewCategorySlugs, {'live-cat'});
+        expect(editor.linkTargetStatuses['/page/live-page'], LinkTargetStatus.live);
+        expect(editor.linkTargetStatuses['/page/hidden-page'], LinkTargetStatus.hidden);
+        expect(editor.linkTargetStatuses['/page/sched-page'], LinkTargetStatus.scheduled);
+        expect(editor.linkTargetStatuses['/page/exp-page'], LinkTargetStatus.expired);
+        expect(editor.linkTargetStatuses['/section/live-cat'], LinkTargetStatus.live);
+        expect(editor.linkTargetStatuses['/section/empty-cat'], LinkTargetStatus.emptySection);
+        expect(editor.linkTargetStatuses['/mass-schedule'], LinkTargetStatus.disabledRoute);
+        // Clean titles without raw (مخفي) concatenation in linkTargets.
+        expect(
+          editor.linkTargets.firstWhere((t) => t.$1 == '/page/hidden-page').$2,
+          'صفحة مخفية',
+        );
+      },
+    );
+
+    testWidgets(
+      'DocEditor._pickLink shows Arabic status badges while keeping unavailable targets selectable',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        Map<String, dynamic>? saved;
+        await tester.pumpWidget(adminTestApp(
+          DocEditor(
+            title: 'تعديل عنصر',
+            def: _col('entries'),
+            fields: _col('entries').fields,
+            data: const {
+              'titleAr': 'عنصر تجريبي',
+              'categoryId': 'c1',
+              'visible': true,
+              'externalUrl': '',
+            },
+            dynamicChoices: const {
+              'categories': [('c1', 'قسم 1')],
+            },
+            linkTargets: const [
+              ('/page/live-p', 'صفحة نشطة'),
+              ('/page/hidden-p', 'صفحة مخفية'),
+              ('/page/sched-p', 'صفحة مجدولة'),
+              ('/page/exp-p', 'صفحة منتهية'),
+              ('/section/empty-c', 'قسم فارغ'),
+              ('/mass-schedule', 'مواعيد القداسات'),
+            ],
+            linkTargetStatuses: const {
+              '/page/live-p': LinkTargetStatus.live,
+              '/page/hidden-p': LinkTargetStatus.hidden,
+              '/page/sched-p': LinkTargetStatus.scheduled,
+              '/page/exp-p': LinkTargetStatus.expired,
+              '/section/empty-c': LinkTargetStatus.emptySection,
+              '/mass-schedule': LinkTargetStatus.disabledRoute,
+            },
+            previewPageSlugs: const {'live-p'},
+            previewCategorySlugs: const {},
+            onSave: (d) async {
+              saved = d;
+            },
+          ),
+          locale: const Locale('ar'),
+        ));
+        await tester.pumpAndSettle();
+
+        // Expand Advanced group where externalUrl lives.
+        await tester.ensureVisible(find.byKey(const ValueKey('group-advanced')));
+        await tester.tap(find.byKey(const ValueKey('group-advanced')));
+        await tester.pumpAndSettle();
+
+        // Open link picker.
+        await tester.ensureVisible(find.byKey(const ValueKey('linkPick-externalUrl')));
+        await tester.tap(find.byKey(const ValueKey('linkPick-externalUrl')));
+        await tester.pumpAndSettle();
+
+        // Live target has no status badge; unavailable targets show everyday-Arabic badges.
+        expect(find.byKey(const ValueKey('linkTargetStatus-/page/live-p')), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('linkTargetStatus-/page/hidden-p')),
+            matching: find.text('مخفي'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('linkTargetStatus-/page/sched-p')),
+            matching: find.text('مجدول'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('linkTargetStatus-/page/exp-p')),
+            matching: find.text('منتهي'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('linkTargetStatus-/section/empty-c')),
+            matching: find.text('قسم فارغ'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('linkTargetStatus-/mass-schedule')),
+            matching: find.text('معطّل'),
+          ),
+          findsOneWidget,
+        );
+
+        // Selecting an unavailable target populates externalUrl and shows non-blocking inline warning.
+        await tester.tap(find.byKey(const ValueKey('linkTarget-/page/sched-p')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('linkWarn-externalUrl')), findsOneWidget);
+        expect(find.textContaining('مجدولة'), findsOneWidget);
+
+        // External https:// URL clears the warning.
+        await tester.enterText(find.byKey(const ValueKey('field-externalUrl')), 'https://example.com/info');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('linkWarn-externalUrl')), findsNothing);
+
+        // BiDi marks, trailing slash, and query string still normalize and warn on unavailable target.
+        await tester.enterText(
+          find.byKey(const ValueKey('field-externalUrl')),
+          '\u200E/page/hidden-p/?ref=1\u200F',
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('linkWarn-externalUrl')), findsOneWidget);
+        expect(find.textContaining('مخفي'), findsOneWidget);
+
+        // Warning is non-blocking: saving succeeds.
+        await triggerDocEditorSave(tester);
+        await tester.pumpAndSettle();
+        expect(saved, isNotNull);
+        expect(saved!['externalUrl'], '/page/hidden-p/?ref=1');
+      },
+    );
+
+    testWidgets(
+      'DocEditor shows non-blocking inline URL warning for pages.blocks button/link without blocking save',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        Map<String, dynamic>? saved;
+        await tester.pumpWidget(adminTestApp(
+          DocEditor(
+            title: 'تعديل صفحة',
+            def: _col('pages'),
+            fields: _col('pages').fields,
+            data: {
+              'titleAr': 'صفحة اختبار',
+              'slug': 'test-page',
+              'visible': true,
+              'blocks': [
+                const PageBlock(
+                  type: BlockTypes.button,
+                  textAr: 'اعرف المزيد',
+                  url: '/section/empty-c',
+                ).encode(),
+              ],
+            },
+            linkTargets: const [
+              ('/section/empty-c', 'قسم فارغ'),
+              ('/page/live-p', 'صفحة نشطة'),
+            ],
+            linkTargetStatuses: const {
+              '/section/empty-c': LinkTargetStatus.emptySection,
+              '/page/live-p': LinkTargetStatus.live,
+            },
+            previewPageSlugs: const {'live-p'},
+            previewCategorySlugs: const {},
+            onSave: (d) async {
+              saved = d;
+            },
+          ),
+          locale: const Locale('ar'),
+        ));
+        await tester.pumpAndSettle();
+
+        // First block row (row 0) is expanded by default; empty-section URL shows inline warning.
+        expect(find.byKey(const ValueKey('linkWarn-url')), findsOneWidget);
+        expect(find.textContaining('فارغ'), findsOneWidget);
+
+        // Missing page URL shows missing-page inline warning.
+        await tester.enterText(find.byKey(const ValueKey('field-url')), '/page/does-not-exist');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('linkWarn-url')), findsOneWidget);
+        expect(find.textContaining('لا توجد صفحة منشورة'), findsOneWidget);
+
+        // Live internal URL clears the warning.
+        await tester.enterText(find.byKey(const ValueKey('field-url')), '/page/live-p');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('linkWarn-url')), findsNothing);
+
+        // Switch to a missing/draft page target (dirty form) and verify save is not blocked.
+        await tester.enterText(find.byKey(const ValueKey('field-url')), '/page/does-not-exist');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('linkWarn-url')), findsOneWidget);
+
+        await triggerDocEditorSave(tester);
+        await tester.pumpAndSettle();
+        expect(saved, isNotNull);
+      },
+    );
   });
 }
 
@@ -2099,6 +2376,22 @@ class _FailGetActiveOnceBackend extends TestAdminBackend {
     if (failCollections.contains(collection)) {
       throw StateError('$collection read failed');
     }
+    return super.getActiveOnce(collection);
+  }
+}
+
+class _CountingGetActiveOnceBackend extends TestAdminBackend {
+  _CountingGetActiveOnceBackend({
+    super.initialCollections,
+    super.initialDocs,
+    required this.onRead,
+  });
+
+  final void Function(String collection) onRead;
+
+  @override
+  Future<List<AdminDoc>> getActiveOnce(String collection) async {
+    onRead(collection);
     return super.getActiveOnce(collection);
   }
 }

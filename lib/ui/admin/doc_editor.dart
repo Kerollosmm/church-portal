@@ -29,12 +29,16 @@ import '../../domain/custom_content.dart'
     show
         BlockTypes,
         CustomPage,
+        LinkTargetStatus,
         ListStyles,
         PageBlock,
         PageDonationData,
         PagePlacements,
+        canonicalRoute,
+        isInternalAppLink,
         listBlockMaxItems,
-        pageDataHasDonationBlock;
+        pageDataHasDonationBlock,
+        resolvePublicLink;
 import '../../domain/donations.dart'
     show
         DonationMethod,
@@ -178,6 +182,9 @@ class DocEditor extends StatefulWidget {
   /// Targets offered by [FieldDef.linkPicker] URL fields (ADR-027).
   final List<(String, String)> linkTargets;
 
+  /// Availability statuses for [linkTargets], keyed by canonical target path.
+  final Map<String, LinkTargetStatus> linkTargetStatuses;
+
   /// Slugs other documents of this collection already use (ADR-027).
   final Set<String> takenSlugs;
 
@@ -293,6 +300,7 @@ class DocEditor extends StatefulWidget {
     this.prepareImage = prepareUpload,
     this.dynamicChoices = const {},
     this.linkTargets = const [],
+    this.linkTargetStatuses = const {},
     this.takenSlugs = const {},
     this.existingDocs = const [],
     this.seasons = const [],
@@ -4336,6 +4344,18 @@ class DocEditorState extends State<DocEditor> {
       );
     }
     final field = _textFieldBody(f, c, rowError, null, focusNode, readOnly: readOnly);
+    if (f.linkPicker && widget.def?.name != 'alerts') {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          field,
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: c,
+            builder: (context, v, _) => _inlineLinkWarning(context, f, v.text),
+          ),
+        ],
+      );
+    }
     if (f.type != FieldType.time && f.type != FieldType.dateTime) return field;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4466,25 +4486,216 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  LinkTargetStatus _resolveLinkTargetStatus(String path) {
+    final explicit = widget.linkTargetStatuses[path];
+    if (explicit != null) {
+      if (explicit == LinkTargetStatus.live && !_liveFeatures.routeEnabled(path)) {
+        return LinkTargetStatus.disabledRoute;
+      }
+      if (!identical(_liveFeatures, widget.features) &&
+          explicit == LinkTargetStatus.disabledRoute &&
+          _liveFeatures.routeEnabled(path)) {
+        if (path.startsWith('/page/') && widget.previewPageSlugs != null) {
+          final slug = path.substring('/page/'.length);
+          return widget.previewPageSlugs!.contains(slug) ? LinkTargetStatus.live : LinkTargetStatus.hidden;
+        }
+        if (path.startsWith('/section/') && widget.previewCategorySlugs != null) {
+          final slug = path.substring('/section/'.length);
+          return widget.previewCategorySlugs!.contains(slug) ? LinkTargetStatus.live : LinkTargetStatus.emptySection;
+        }
+        return LinkTargetStatus.live;
+      }
+      return explicit;
+    }
+    if (!_liveFeatures.routeEnabled(path)) return LinkTargetStatus.disabledRoute;
+    if (path.startsWith('/page/') && widget.previewPageSlugs != null) {
+      final slug = path.substring('/page/'.length);
+      if (!widget.previewPageSlugs!.contains(slug)) return LinkTargetStatus.hidden;
+    }
+    if (path.startsWith('/section/') && widget.previewCategorySlugs != null) {
+      final slug = path.substring('/section/'.length);
+      if (!widget.previewCategorySlugs!.contains(slug)) return LinkTargetStatus.emptySection;
+    }
+    return LinkTargetStatus.live;
+  }
+
+  ({String labelKey, Color bg, Color fg, Color border}) _linkStatusStyle(
+    OccasionColors pal,
+    LinkTargetStatus status,
+  ) =>
+      switch (status) {
+        LinkTargetStatus.scheduled => (
+            labelKey: 'linkStatusScheduled',
+            bg: pal.notice,
+            fg: pal.noticeInk,
+            border: pal.noticeEdge,
+          ),
+        LinkTargetStatus.emptySection => (
+            labelKey: 'linkStatusEmptySection',
+            bg: pal.notice,
+            fg: pal.noticeInk,
+            border: pal.noticeEdge,
+          ),
+        LinkTargetStatus.hidden => (
+            labelKey: 'linkStatusHidden',
+            bg: pal.alertGround,
+            fg: pal.alert,
+            border: pal.alert.withValues(alpha: 0.3),
+          ),
+        LinkTargetStatus.expired => (
+            labelKey: 'linkStatusExpired',
+            bg: pal.alertGround,
+            fg: pal.alert,
+            border: pal.alert.withValues(alpha: 0.3),
+          ),
+        LinkTargetStatus.disabledRoute => (
+            labelKey: 'linkStatusDisabledRoute',
+            bg: pal.alertGround,
+            fg: pal.alert,
+            border: pal.alert.withValues(alpha: 0.3),
+          ),
+        LinkTargetStatus.live => (
+            labelKey: '',
+            bg: pal.surfaceAlt,
+            fg: pal.muted,
+            border: pal.noticeEdge,
+          ),
+      };
+
+  ({String messageKey, bool isAlert})? _inlineLinkWarningFor(String raw) {
+    final norm = normalizeUrlInput(raw);
+    if (norm.isEmpty || !isInternalAppLink(norm)) return null;
+    final path = canonicalRoute(norm);
+    if (path == null) return null;
+    if (widget.linkTargetStatuses.containsKey(path)) {
+      final status = _resolveLinkTargetStatus(path);
+      return switch (status) {
+        LinkTargetStatus.live => null,
+        LinkTargetStatus.hidden => (messageKey: 'linkWarnHidden', isAlert: true),
+        LinkTargetStatus.scheduled => (messageKey: 'linkWarnScheduled', isAlert: false),
+        LinkTargetStatus.expired => (messageKey: 'linkWarnExpired', isAlert: true),
+        LinkTargetStatus.emptySection => (messageKey: 'linkWarnEmptySection', isAlert: false),
+        LinkTargetStatus.disabledRoute => (messageKey: 'linkWarnDisabledRoute', isAlert: true),
+      };
+    }
+    final resolved = resolvePublicLink(
+      norm,
+      features: _liveFeatures,
+      pageSlugs: widget.previewPageSlugs,
+      categorySlugs: widget.previewCategorySlugs,
+    );
+    if (resolved != null) return null;
+    if (!_liveFeatures.routeEnabled(path)) {
+      return (messageKey: 'linkWarnDisabledRoute', isAlert: true);
+    }
+    if (path.startsWith('/page/')) {
+      return (messageKey: 'linkWarnMissingPage', isAlert: false);
+    }
+    if (path.startsWith('/section/')) {
+      return (messageKey: 'linkWarnMissingSection', isAlert: false);
+    }
+    return (messageKey: 'linkWarnDisabledRoute', isAlert: true);
+  }
+
+  Widget _inlineLinkWarning(BuildContext context, FieldDef f, String raw) {
+    final warn = _inlineLinkWarningFor(raw);
+    if (warn == null) return const SizedBox.shrink();
+    final pal = context.pal;
+    final bg = warn.isAlert ? pal.alertGround : pal.notice;
+    final fg = warn.isAlert ? pal.alert : pal.noticeInk;
+    final border = warn.isAlert ? pal.alert.withValues(alpha: 0.3) : pal.noticeEdge;
+    return Container(
+      key: ValueKey('linkWarn-${f.key}'),
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.warning_amber_rounded, size: 17, color: fg),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              context.tr(warn.messageKey),
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: fg, height: 1.4),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// "Pick a page…": custom pages, categories and built-in routes.
   Future<void> _pickLink(TextEditingController c) async {
     final epoch = _resetEpoch;
     final picked = await showDialog<String>(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        title: Text(context.tr('linkPickTitle')),
-        children: [
-          for (final t in widget.linkTargets)
-            SimpleDialogOption(
-              key: ValueKey('linkTarget-${t.$1}'),
-              onPressed: () => Navigator.pop(ctx, t.$1),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(t.$2, style: const TextStyle(fontWeight: FontWeight.w700)),
-                Text(t.$1, textDirection: TextDirection.ltr, style: TextStyle(fontSize: 12, color: context.pal.muted)),
-              ]),
-            ),
-        ],
-      ),
+      builder: (ctx) {
+        final pal = ctx.pal;
+        return SimpleDialog(
+          title: Text(ctx.tr('linkPickTitle')),
+          children: [
+            for (final t in widget.linkTargets)
+              Builder(
+                builder: (_) {
+                  final status = _resolveLinkTargetStatus(t.$1);
+                  final badge = status == LinkTargetStatus.live ? null : _linkStatusStyle(pal, status);
+                  return SimpleDialogOption(
+                    key: ValueKey('linkTarget-${t.$1}'),
+                    onPressed: () => Navigator.pop(ctx, t.$1),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                t.$2,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: status == LinkTargetStatus.live ? null : pal.muted,
+                                ),
+                              ),
+                            ),
+                            if (badge != null) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                key: ValueKey('linkTargetStatus-${t.$1}'),
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: badge.bg,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(color: badge.border),
+                                ),
+                                child: Text(
+                                  ctx.tr(badge.labelKey),
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: badge.fg,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        Text(
+                          t.$1,
+                          textDirection: TextDirection.ltr,
+                          style: TextStyle(fontSize: 12, color: pal.muted),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+          ],
+        );
+      },
     );
     if (picked == null || !mounted || epoch != _resetEpoch) return;
     c.text = picked;
