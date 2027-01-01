@@ -418,6 +418,14 @@ class NotifyPlanner {
     return _lastNotificationsEnabled == false && notificationsEnabled;
   }
 
+  Future<bool> _probeNotificationsEnabled(LocalNotifier notifier) async {
+    try {
+      return await notifier.areNotificationsEnabled();
+    } catch (_) {
+      return _lastNotificationsEnabled ?? false;
+    }
+  }
+
   Future<void> _reconcileCapabilitiesOnResume() async {
     if (_disposed || _checkingResumeCapabilities) return;
     _checkingResumeCapabilities = true;
@@ -612,7 +620,7 @@ class NotifyPlanner {
       final notifier = ref.read(localNotifierProvider);
 
       final exactAllowed = await notifier.canScheduleExactAlarms();
-      final notificationsEnabled = await notifier.areNotificationsEnabled();
+      final notificationsEnabled = await _probeNotificationsEnabled(notifier);
       if (_disposed) return _currentPlan;
 
       final liturgyOccurrences = computeLiturgyOccurrences(liturgies, seasons, cNow);
