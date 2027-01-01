@@ -1815,6 +1815,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
             onRestore: _draftHelper.restorePending,
             onDiscard: _draftHelper.discardPending,
           ),
+        if (_draftHelper.hasSaveWarning && !loading)
+          AdminDraftSaveWarningBanner(
+            onDismiss: _draftHelper.dismissSaveWarning,
+          ),
         if (_editorOpen) _editor(context),
         if (rows.isEmpty && !_editorOpen)
           Padding(

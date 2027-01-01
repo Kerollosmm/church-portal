@@ -58,7 +58,7 @@ import '../widgets/common.dart' show localDigits;
 import '../widgets/item_image.dart';
 import 'admin_action_guard.dart';
 import 'admin_draft_store.dart';
-import 'admin_form_draft.dart' show AdminDraftRestoreBanner;
+import 'admin_form_draft.dart' show AdminDraftRestoreBanner, AdminDraftSaveWarningBanner;
 import 'admin_schedule_boundaries.dart'
     show SeasonPresetBoundaryTimer, nextPageScheduleBoundaryUtc;
 import 'admin_schema.dart';
@@ -350,6 +350,7 @@ class DocEditorState extends State<DocEditor> {
   Timer? _draftTimer;
   VoidCallback? _removeDraftFlush;
   AdminDraftRecord? _pendingDraft;
+  bool _draftSaveWarning = false;
   String? _saveError;
   late String? _notice = widget.initialNotice;
   String? _otherPresetOwnerId;
@@ -691,18 +692,34 @@ class DocEditorState extends State<DocEditor> {
     }
   }
 
+  void _setDraftSaveWarning(bool value) {
+    if (_draftSaveWarning == value) return;
+    if (mounted) {
+      setState(() => _draftSaveWarning = value);
+    } else {
+      _draftSaveWarning = value;
+    }
+  }
+
   void _rekeyDraftToCreatedId(String newId) {
     final uid = _draftUid;
     final col = _draftCollection;
     if (uid == null || uid.isEmpty || col.isEmpty) return;
     _draftStore.clearDraft(uid, col, widget.docId);
-    _draftStore.saveDraft(
+    final values = collect();
+    if (!isDraftEligible(collection: col, docId: newId, values: values)) {
+      _draftStore.clearDraft(uid, col, newId);
+      _setDraftSaveWarning(false);
+      return;
+    }
+    final saved = _draftStore.saveDraft(
       uid: uid,
       collection: col,
       docId: newId,
-      values: collect(),
+      values: values,
       workspace: _collectSeasonWorkspaceDraft(),
     );
+    _setDraftSaveWarning(!saved);
   }
 
   void _revalidatePendingDraft(Map<String, dynamic> docValues) {
@@ -726,20 +743,29 @@ class DocEditorState extends State<DocEditor> {
     final docId = _draftDocId;
     if (!_dirty) {
       _draftStore.clearDraft(uid, col, docId);
+      _setDraftSaveWarning(false);
       return;
     }
-    _draftStore.saveDraft(
+    final values = collect();
+    if (!isDraftEligible(collection: col, docId: docId, values: values)) {
+      _draftStore.clearDraft(uid, col, docId);
+      _setDraftSaveWarning(false);
+      return;
+    }
+    final saved = _draftStore.saveDraft(
       uid: uid,
       collection: col,
       docId: docId,
-      values: collect(),
+      values: values,
       workspace: _collectSeasonWorkspaceDraft(),
     );
+    _setDraftSaveWarning(!saved);
   }
 
   void _clearCurrentDraft() {
     _draftTimer?.cancel();
     _pendingDraft = null;
+    _draftSaveWarning = false;
     final uid = _draftUid;
     final col = _draftCollection;
     if (uid != null && uid.isNotEmpty && col.isNotEmpty) {
@@ -6792,6 +6818,10 @@ class DocEditorState extends State<DocEditor> {
                           ),
                         ),
                       if (_pendingDraft != null) _draftRestoreBanner(context),
+                      if (_draftSaveWarning)
+                        AdminDraftSaveWarningBanner(
+                          onDismiss: () => _setDraftSaveWarning(false),
+                        ),
                       if (_hasLockedDonationBlock) _donationLockBanner(context),
                       if (_parentVisibilityBlocker() case final blocker?)
                         AdminParentVisibilityBanner(blocker: blocker),

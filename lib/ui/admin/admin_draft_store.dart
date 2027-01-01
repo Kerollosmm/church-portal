@@ -18,6 +18,10 @@ const String kDraftFormCollection = 'form';
 /// Maximum draft lifetime before automatic purge on read.
 const Duration kDraftTtl = Duration(minutes: 45);
 
+/// Maximum backward clock skew tolerated when checking draft freshness
+/// (e.g., minor NTP or mobile carrier clock adjustments).
+const Duration kDraftMaxClockSkew = Duration(minutes: 5);
+
 /// Maximum UTF-8 byte size for a serialized draft payload.
 const int kDraftMaxBytes = 128 * 1024;
 
@@ -200,13 +204,14 @@ class AdminDraftStore {
       storage.setItem(key, payload);
       return true;
     } catch (_) {
+      _safeRemove(key);
       return false;
     }
   }
 
   bool _isDraftFresh(int savedAtMs) {
     final ageMs = _now().toUtc().millisecondsSinceEpoch - savedAtMs;
-    return ageMs >= 0 && ageMs <= kDraftTtl.inMilliseconds;
+    return ageMs >= -kDraftMaxClockSkew.inMilliseconds && ageMs <= kDraftTtl.inMilliseconds;
   }
 
   AdminDraftRecord? _buildDraftRecord(
@@ -300,6 +305,7 @@ class AdminDraftStore {
       storage.setItem(key, payload);
       return true;
     } catch (_) {
+      _safeRemove(key);
       return false;
     }
   }

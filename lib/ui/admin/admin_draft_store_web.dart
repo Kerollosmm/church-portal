@@ -16,9 +16,7 @@ class _SessionDraftStorage implements DraftKeyValueStorage {
 
   @override
   void setItem(String key, String value) {
-    try {
-      web.window.sessionStorage.setItem(key, value);
-    } catch (_) {}
+    web.window.sessionStorage.setItem(key, value);
   }
 
   @override
