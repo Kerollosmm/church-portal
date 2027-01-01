@@ -7,6 +7,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+// ignore: depend_on_referenced_packages
+import 'package:characters/characters.dart';
+
 import 'assistant_quota.dart';
 import 'error_privacy.dart';
 import 'assistant_settings.dart';
@@ -603,7 +606,7 @@ class AssistantConversation {
   /// Checks [question] without sending it.
   AssistantOutcome? precheck(String question, AssistantSettings s, DateTime now) {
     final q = question.trim();
-    if (q.isEmpty || q.length > s.maxChars) return AssistantOutcome.invalid;
+    if (q.isEmpty || q.characters.length > s.maxChars) return AssistantOutcome.invalid;
     return limiter.check(now, s, pending: _inFlight);
   }
 
