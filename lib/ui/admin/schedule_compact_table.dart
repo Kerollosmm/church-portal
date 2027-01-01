@@ -9,12 +9,17 @@ import 'doc_editor.dart' show choiceLabel;
 import 'freshness_stamp.dart';
 import 'screen_header.dart';
 
+String? _compactWeekdayLabel(Object? rawWeekday, {required bool arabic}) {
+  if (rawWeekday is! num) return null;
+  final name = weekdayName(rawWeekday.toInt(), arabic: arabic);
+  return name.isEmpty ? null : name;
+}
+
 /// Formats day/date and time range for a compact schedule table row.
 String formatCompactScheduleText(BuildContext context, Map<String, dynamic> data) {
   final parts = <String>[];
-  final rawWeekday = data['weekday'];
-  final wd = rawWeekday is int ? rawWeekday : (rawWeekday is num ? rawWeekday.toInt() : null);
-  if (wd != null && wd >= 1 && wd <= 7) parts.add(weekdayName(wd, arabic: context.isAr));
+  final dayLabel = _compactWeekdayLabel(data['weekday'], arabic: context.isAr);
+  if (dayLabel != null) parts.add(dayLabel);
   final date = parseDate(data['date']);
   if (date != null) parts.add(formatDate(CairoTime.calendarDate(date), arabic: context.isAr));
   final start = '${data['start'] ?? ''}'.trim();
