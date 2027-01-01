@@ -50,12 +50,16 @@ class ContactPosterFieldSpec {
   final String? helperText;
   final String? errorText;
   final Widget? prefixIcon;
+  final Widget? suffixIcon;
+  final int errorMaxLines;
 
   const ContactPosterFieldSpec({
     this.hintText,
     this.helperText,
     this.errorText,
     this.prefixIcon,
+    this.suffixIcon,
+    this.errorMaxLines = 2,
   });
 }
 
@@ -86,9 +90,10 @@ InputDecoration contactPosterFieldDecoration(
     helperMaxLines: 2,
     helperStyle: TextStyle(color: poster.parchmentMuted, fontSize: 13, height: 1.35),
     errorText: spec.errorText,
-    errorMaxLines: 2,
+    errorMaxLines: spec.errorMaxLines,
     errorStyle: TextStyle(color: pal.alert, fontSize: 13, fontWeight: FontWeight.w600),
     prefixIcon: spec.prefixIcon,
+    suffixIcon: spec.suffixIcon,
     filled: true,
     fillColor: pal.dark ? pal.background : pal.surface,
     enabledBorder: enabledBorder,
@@ -99,7 +104,7 @@ InputDecoration contactPosterFieldDecoration(
   );
 }
 
-/// Localized Arabic-Indic / Latin character counter for `/contact` text fields.
+/// Localized Western-digit character counter with BiDi isolation for `/contact` text fields.
 Widget contactLocalizedCounter(
   BuildContext context, {
   required int currentLength,
@@ -107,8 +112,9 @@ Widget contactLocalizedCounter(
   required int? maxLength,
 }) {
   if (maxLength == null) return const SizedBox.shrink();
+  final ratio = '${localDigits(context, '$currentLength')}/${localDigits(context, '$maxLength')}';
   return Text(
-    '${localDigits(context, '$currentLength')}/${localDigits(context, '$maxLength')}',
+    posterIsolateBidi(ratio),
     style: TextStyle(
       color: context.pal.poster.parchmentMuted,
       fontSize: 13,
@@ -117,7 +123,8 @@ Widget contactLocalizedCounter(
   );
 }
 
-/// Hall booking preferred date and time picker fields (side-by-side when >=300px).
+/// Hall booking preferred date and time picker fields (stack vertically on
+/// narrow mobile widths or enlarged text scales so labels/errors never clip).
 class ContactBookingDateTimeFields extends StatelessWidget {
   final GlobalKey dateKey;
   final GlobalKey timeKey;
@@ -147,64 +154,94 @@ class ContactBookingDateTimeFields extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     registerStrings(contactFormFieldsStrings);
+    final dateLabel = '${context.tr('preferredDate')} *';
+    final timeLabel = '${context.tr('preferredTime')} *';
     final dateField = KeyedSubtree(
       key: dateKey,
-      child: TextField(
-        key: const Key('preferredDate'),
-        controller: dateController,
-        focusNode: dateFocus,
-        readOnly: true,
-        onTap: onPickDate,
-        textDirection: dateController.text.isNotEmpty ? TextDirection.ltr : null,
-        decoration: InputDecoration(
-          labelText: '${context.tr('preferredDate')} *',
-          hintText: context.tr('preferredDateHint'),
-          errorText: dateError,
-          errorMaxLines: 3,
-          suffixIcon: IconButton(
-            tooltip: context.tr('pickDate'),
-            icon: Icon(Icons.calendar_today_rounded, color: context.pal.goldText),
-            onPressed: onPickDate,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          contactFieldLabel(context, dateLabel),
+          Semantics(
+            label: dateLabel,
+            child: TextField(
+              key: const Key('preferredDate'),
+              controller: dateController,
+              focusNode: dateFocus,
+              readOnly: true,
+              onTap: onPickDate,
+              textDirection: dateController.text.isNotEmpty ? TextDirection.ltr : null,
+              decoration: contactPosterFieldDecoration(
+                context,
+                ContactPosterFieldSpec(
+                  hintText: context.tr('preferredDateHint'),
+                  errorText: dateError,
+                  errorMaxLines: 3,
+                  suffixIcon: IconButton(
+                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                    tooltip: context.tr('pickDate'),
+                    icon: Icon(Icons.calendar_today_rounded, color: context.pal.goldText),
+                    onPressed: onPickDate,
+                  ),
+                ),
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
     final timeField = KeyedSubtree(
       key: timeKey,
-      child: TextField(
-        key: const Key('preferredTime'),
-        controller: timeController,
-        focusNode: timeFocus,
-        readOnly: true,
-        onTap: onPickTime,
-        textDirection: TextDirection.ltr,
-        decoration: InputDecoration(
-          labelText: '${context.tr('preferredTime')} *',
-          hintText: 'HH:MM',
-          errorText: timeError,
-          suffixIcon: IconButton(
-            tooltip: context.tr('pickTime'),
-            icon: Icon(Icons.schedule_rounded, color: context.pal.goldText),
-            onPressed: onPickTime,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          contactFieldLabel(context, timeLabel),
+          Semantics(
+            label: timeLabel,
+            child: TextField(
+              key: const Key('preferredTime'),
+              controller: timeController,
+              focusNode: timeFocus,
+              readOnly: true,
+              onTap: onPickTime,
+              textDirection: timeController.text.isNotEmpty ? TextDirection.ltr : null,
+              decoration: contactPosterFieldDecoration(
+                context,
+                ContactPosterFieldSpec(
+                  hintText: context.tr('pickTime'),
+                  errorText: timeError,
+                  errorMaxLines: 3,
+                  suffixIcon: IconButton(
+                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                    tooltip: context.tr('pickTime'),
+                    icon: Icon(Icons.schedule_rounded, color: context.pal.goldText),
+                    onPressed: onPickTime,
+                  ),
+                ),
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth >= 300) {
+        final rawScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+        final effectiveScale = rawScale < 1.0 ? 1.0 : rawScale;
+        final stack = constraints.maxWidth / effectiveScale < 420 || effectiveScale > 1.2;
+        if (!stack) {
           return Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(child: dateField),
-              const SizedBox(width: 8),
+              const SizedBox(width: 10),
               Expanded(child: timeField),
             ],
           );
         }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [dateField, const SizedBox(height: 8), timeField],
+          children: [dateField, const SizedBox(height: 12), timeField],
         );
       },
     );
@@ -231,21 +268,90 @@ class ContactDeceasedNameField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     registerStrings(contactFormFieldsStrings);
+    final label = '${context.tr('deceasedName')} *';
     return KeyedSubtree(
       key: fieldKey,
-      child: TextField(
-        key: const Key('deceasedName'),
-        controller: controller,
-        focusNode: focusNode,
-        maxLength: contactNameMax,
-        textInputAction: TextInputAction.next,
-        onChanged: onChanged,
-        decoration: InputDecoration(
-          labelText: '${context.tr('deceasedName')} *',
-          hintText: context.tr('deceasedNameHint'),
-          errorText: errorText,
-          prefixIcon: Icon(Icons.local_florist_outlined, color: context.pal.goldText),
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          contactFieldLabel(context, label),
+          Semantics(
+            label: label,
+            child: TextField(
+              key: const Key('deceasedName'),
+              controller: controller,
+              focusNode: focusNode,
+              maxLength: contactNameMax,
+              textInputAction: TextInputAction.next,
+              onChanged: onChanged,
+              buildCounter: contactLocalizedCounter,
+              decoration: contactPosterFieldDecoration(
+                context,
+                ContactPosterFieldSpec(
+                  hintText: context.tr('deceasedNameHint'),
+                  errorText: errorText,
+                  errorMaxLines: 3,
+                  prefixIcon: Icon(Icons.local_florist_outlined, color: context.pal.goldText),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Warm parchment Poster inline notice callout for `/contact` policy and
+/// privacy hints (light & dark themes, zero BackdropFilter/saveLayer).
+class ContactPosterNoticeBox extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  final EdgeInsetsGeometry? margin;
+
+  const ContactPosterNoticeBox({
+    super.key,
+    required this.icon,
+    required this.text,
+    this.margin,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final poster = pal.poster;
+    final bg = pal.dark ? pal.background : pal.surface;
+    final borderColor = pal.dark ? pal.controlBorder : poster.goldBorder;
+    final ink = pal.dark ? pal.ink : poster.parchmentInk;
+    final iconColor = readableOn(pal.goldText, [bg]);
+    return Container(
+      margin: margin,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor, width: 1.2),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(icon, size: 18, color: iconColor),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                color: ink,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                height: 1.5,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -258,30 +364,10 @@ class ContactWeddingDatePolicyNote extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     registerStrings(contactFormFieldsStrings);
-    return Container(
+    return ContactPosterNoticeBox(
       key: const Key('weddingDatePolicyNote'),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: context.pal.surfaceAlt,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: context.pal.hairline),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Icon(Icons.info_outline_rounded, size: 18, color: context.pal.goldText),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              context.tr('weddingDatePolicyNote'),
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.pal.ink, height: 1.5),
-            ),
-          ),
-        ],
-      ),
+      icon: Icons.info_outline_rounded,
+      text: context.tr('weddingDatePolicyNote'),
     );
   }
 }
