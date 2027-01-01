@@ -682,6 +682,158 @@ Future<void> _testSessionMetaFailureFailsClosed(WidgetTester tester) async {
   expect(find.byType(AdminDashboard), findsOneWidget);
 }
 
+Future<void> _submitLogin(WidgetTester tester, {required bool rememberMe}) async {
+  await tester.enterText(find.byKey(const ValueKey('login-email')), 'owner@church.org');
+  await tester.enterText(find.byKey(const ValueKey('login-password')), 'secret123');
+  if (rememberMe) {
+    await tester.tap(find.byKey(const ValueKey('login-remember-me')));
+    await tester.pump();
+  }
+  await tester.tap(find.byKey(const ValueKey('login-submit')));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _testPostLoginRetryPreservesPersonalRememberMe(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 1400);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final now = DateTime.utc(2026, 12, 25, 10, 0);
+  final authTimeMs = now.millisecondsSinceEpoch;
+  final local = <String, String>{};
+  final session = <String, String>{};
+  final user = _FakeUser(uid: 'u-retry-personal', tokenResult: null)..tokenError = StateError('transient');
+  final auth = _RaceAuth(user);
+  addTearDown(auth.dispose);
+  final repo = AdminRepository(_FakeFirestore(), auth);
+
+  await tester.pumpWidget(ProviderScope(
+    overrides: [adminRepositoryProvider.overrideWithValue(repo)],
+    child: adminTestApp(
+      AdminPage(rememberMeStorage: _memoryRememberStorage(local, session)),
+      locale: const Locale('en'),
+    ),
+  ));
+  await tester.pump();
+  auth._controller.add(null);
+  await tester.pumpAndSettle();
+
+  await _submitLogin(tester, rememberMe: true);
+  expect(find.byKey(const ValueKey('session-meta-retry-btn')), findsOneWidget);
+
+  user
+    ..tokenError = null
+    ..tokenResult = _FakeIdTokenResult(authTime: now, issuedAtTime: now);
+  await tester.tap(find.byKey(const ValueKey('session-meta-retry-btn')));
+  await tester.pumpAndSettle();
+
+  final dash = tester.widget<AdminDashboard>(find.byType(AdminDashboard));
+  final guard = tester.widget<AdminSessionGuard>(find.byType(AdminSessionGuard));
+  expect(
+    [
+      local[rememberMeStorageKey(user.uid, authTimeMs)],
+      session.containsKey(kSharedTabSessionKey),
+      dash.rememberMe,
+      guard.policy.idleLimit,
+      guard.policy.absoluteCeiling,
+    ],
+    ['1', false, true, null, kPersonalAbsoluteCeiling],
+  );
+}
+
+Future<void> _testPostLoginRetryPreservesSharedRememberMe(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 1400);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final now = DateTime.utc(2026, 12, 25, 10, 0);
+  final authTimeMs = now.millisecondsSinceEpoch;
+  final key = rememberMeStorageKey('u-retry-shared', authTimeMs);
+  final local = <String, String>{key: '1'};
+  final session = <String, String>{};
+  final user = _FakeUser(uid: 'u-retry-shared', tokenResult: null)..tokenError = StateError('transient');
+  final auth = _RaceAuth(user);
+  addTearDown(auth.dispose);
+  final repo = AdminRepository(_FakeFirestore(), auth);
+
+  await tester.pumpWidget(ProviderScope(
+    overrides: [adminRepositoryProvider.overrideWithValue(repo)],
+    child: adminTestApp(
+      AdminPage(rememberMeStorage: _memoryRememberStorage(local, session)),
+      locale: const Locale('en'),
+    ),
+  ));
+  await tester.pump();
+  auth._controller.add(null);
+  await tester.pumpAndSettle();
+
+  await _submitLogin(tester, rememberMe: false);
+  expect(find.byKey(const ValueKey('session-meta-retry-btn')), findsOneWidget);
+
+  user
+    ..tokenError = null
+    ..tokenResult = _FakeIdTokenResult(authTime: now, issuedAtTime: now);
+  await tester.tap(find.byKey(const ValueKey('session-meta-retry-btn')));
+  await tester.pumpAndSettle();
+
+  final dash = tester.widget<AdminDashboard>(find.byType(AdminDashboard));
+  final guard = tester.widget<AdminSessionGuard>(find.byType(AdminSessionGuard));
+  expect(
+    [
+      session[kSharedTabSessionKey],
+      local.containsKey(key),
+      dash.rememberMe,
+      guard.policy.idleLimit,
+      guard.policy.absoluteCeiling,
+    ],
+    ['1', false, false, kSharedIdleLimit, kSharedAbsoluteCeiling],
+  );
+}
+
+Future<void> _testReloadHydrationRetryStaysReadOnly(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 1400);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final now = DateTime.utc(2026, 12, 25, 10, 0);
+  final local = <String, String>{};
+  final session = <String, String>{};
+  final user = _FakeUser(
+    uid: 'u-reload-retry',
+    tokenResult: _FakeIdTokenResult(authTime: null, issuedAtTime: now),
+  );
+  final auth = _FailingSignOutAuth(user);
+  addTearDown(auth.dispose);
+  final repo = AdminRepository(_FakeFirestore(), auth);
+
+  await tester.pumpWidget(ProviderScope(
+    overrides: [adminRepositoryProvider.overrideWithValue(repo)],
+    child: adminTestApp(
+      AdminPage(rememberMeStorage: _memoryRememberStorage(local, session)),
+      locale: const Locale('en'),
+    ),
+  ));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('session-meta-retry-btn')), findsOneWidget);
+
+  user.tokenResult = _FakeIdTokenResult(authTime: now, issuedAtTime: now);
+  await tester.tap(find.byKey(const ValueKey('session-meta-retry-btn')));
+  await tester.pumpAndSettle();
+
+  final dash = tester.widget<AdminDashboard>(find.byType(AdminDashboard));
+  final guard = tester.widget<AdminSessionGuard>(find.byType(AdminSessionGuard));
+  expect(
+    [
+      local.isEmpty,
+      session.isEmpty,
+      dash.rememberMe,
+      guard.policy.idleLimit,
+      guard.policy.absoluteCeiling,
+    ],
+    [true, true, false, kSharedIdleLimit, kSharedAbsoluteCeiling],
+  );
+}
+
 class _BuildTimeSignOutParent extends StatefulWidget {
   final SessionAgeAnchor anchor;
   const _BuildTimeSignOutParent({required this.anchor});
@@ -750,6 +902,9 @@ void main() {
     testWidgets('submitted rememberMe=false beats late token hydration', _testSubmittedRememberMeBeatsLateHydration);
     testWidgets('pending failed sign-out survives /admin re-entry and clears on null auth', _testPendingSignOutSurvivesReentry);
     testWidgets('missing or failed session metadata fails closed until retry succeeds', _testSessionMetaFailureFailsClosed);
+    testWidgets('post-login retry preserves rememberMe=true personal policy and storage', _testPostLoginRetryPreservesPersonalRememberMe);
+    testWidgets('post-login retry preserves rememberMe=false shared tab isolation and clears stale marker', _testPostLoginRetryPreservesSharedRememberMe);
+    testWidgets('pre-authenticated reload retry stays read-only without fabricating rememberMe', _testReloadHydrationRetryStaysReadOnly);
     testWidgets('build-time expired ceiling defers sign-out until after the frame', _testBuildTimeCeilingSignOutDefersPostFrame);
   });
 }
