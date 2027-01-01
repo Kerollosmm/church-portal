@@ -3,6 +3,7 @@ import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
+import 'package:church_portal/domain/daily_verse.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
@@ -861,6 +862,188 @@ void main() {
         expect(savedHero, '/media/hero-1');
       },
     );
+  });
+
+  group('Daily Verse guard & suppressed toggle notices', () {
+    void tall(WidgetTester tester) {
+      tester.view.physicalSize = const Size(1200, 9000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    Switch switchIn(WidgetTester tester, String keyId) => tester.widget<Switch>(
+          find.descendant(of: find.byKey(ValueKey(keyId)), matching: find.byType(Switch)),
+        );
+
+    testWidgets('disabled Daily Verse with empty fixed text allows saving other tabs and re-enabling restores validation',
+        (tester) async {
+      tall(tester);
+      final saves = <FeatureSettings>[];
+      await tester.pumpWidget(adminTestApp(Scaffold(
+        body: FeaturesEditor(initial: FeatureSettings.defaults, onSave: (f) async => saves.add(f)),
+      )));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('dailyVerse-mode-fixed')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('features-save')));
+      await tester.pumpAndSettle();
+      expect(saves, isEmpty);
+
+      await tester.tap(find.byKey(const ValueKey('features-dailyVerse-enabled')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('dailyVerse-mode-fixed')), findsNothing);
+      expect(find.byKey(const ValueKey('features-verseTextAr')), findsNothing);
+      expect(find.byKey(const ValueKey('features-dailyVerse-disabledHint')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('features-tab-pages')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('footer-noteAr')), 'خدمة مجانية');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('features-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      expect(saves, hasLength(1));
+      expect(saves.single.enabled(Sections.dailyVerse), isFalse);
+      expect(saves.single.footer.noteAr, 'خدمة مجانية');
+      expect(find.byKey(const ValueKey('footer-noteAr')).hitTestable(), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
+      ScaffoldMessenger.of(tester.element(find.byType(FeaturesEditor))).clearSnackBars();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-dailyVerse-enabled')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('dailyVerse-mode-fixed')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('features-verseTextAr')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('features-save')));
+      await tester.pumpAndSettle();
+      expect(saves, hasLength(1));
+      expect(find.text('Required'), findsOneWidget);
+    });
+
+    testWidgets('disabled Daily Verse preserves saved fixed verse even after an over-long hidden draft', (tester) async {
+      tall(tester);
+      FeatureSettings? saved;
+      const savedVerse = DailyVerseConfig(mode: DailyVerseConfig.fixed, textAr: 'الرب نوري', refAr: 'مزمور 27: 1');
+      final initial = FeatureSettings.defaults.copyWith(dailyVerse: savedVerse);
+      await tester.pumpWidget(adminTestApp(Scaffold(
+        body: FeaturesEditor(initial: initial, onSave: (f) async => saved = f),
+      )));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('features-verseTextAr')), 'أ' * 600);
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('features-dailyVerse-enabled')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('features-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+
+      expect(saved, isNotNull);
+      expect(saved!.enabled(Sections.dailyVerse), isFalse);
+      expect(saved!.dailyVerse, savedVerse);
+    });
+
+    testWidgets('footer switches show parent-section notices when contactInfo or socials are off and stay interactive',
+        (tester) async {
+      tall(tester);
+      await tester.pumpWidget(adminTestApp(Scaffold(
+        body: FeaturesEditor(initial: FeatureSettings.defaults, onSave: (_) async {}),
+      )));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('section-contactInfo')));
+      await tester.tap(find.byKey(const ValueKey('section-socials')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-pages')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('footer-showPhones-sectionOff')), findsOneWidget);
+      expect(find.byKey(const ValueKey('footer-showSocials-sectionOff')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('footer-showPhones')));
+      await tester.tap(find.byKey(const ValueKey('footer-showSocials')));
+      await tester.pumpAndSettle();
+      expect([switchIn(tester, 'footer-showPhones').value, switchIn(tester, 'footer-showSocials').value], [false, false]);
+
+      await tester.tap(find.byKey(const ValueKey('features-tab-sections')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('section-contactInfo')));
+      await tester.tap(find.byKey(const ValueKey('section-socials')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-pages')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('footer-showPhones-sectionOff')), findsNothing);
+      expect(find.byKey(const ValueKey('footer-showSocials-sectionOff')), findsNothing);
+    });
+
+    testWidgets('heroShowAddress shows live override notice when heroSubtitleAr is non-empty and clears immediately',
+        (tester) async {
+      tall(tester);
+      await tester.pumpWidget(adminTestApp(Scaffold(
+        body: FeaturesEditor(initial: FeatureSettings.defaults, onSave: (_) async {}),
+      )));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('features-heroShowAddress-overridden')), findsNothing);
+      await tester.enterText(find.byKey(const ValueKey('features-heroSubtitleAr')), 'أهلاً بكم في كنيستنا');
+      await tester.pump();
+      expect(find.byKey(const ValueKey('features-heroShowAddress-overridden')), findsOneWidget);
+
+      await tester.enterText(find.byKey(const ValueKey('features-heroSubtitleAr')), '');
+      await tester.pump();
+      expect(find.byKey(const ValueKey('features-heroShowAddress-overridden')), findsNothing);
+    });
+
+    testWidgets('narrow 390px RTL at 200% text scale renders all new notices without overflow', (tester) async {
+      tester.view.physicalSize = const Size(390, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final initial = FeatureSettings.defaults.copyWith(
+        sections: {
+          ...FeatureSettings.defaults.sections,
+          Sections.dailyVerse: false,
+          Sections.contactInfo: false,
+          Sections.socials: false,
+        },
+        heroSubtitleAr: 'ترحيب خاص بالموسم',
+      );
+      await tester.pumpWidget(adminTestApp(
+        MediaQuery(
+          data: const MediaQueryData(size: Size(390, 2400), textScaler: TextScaler.linear(2.0)),
+          child: Scaffold(body: FeaturesEditor(initial: initial, onSave: (_) async {})),
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      final heroTab = find.byKey(const ValueKey('features-tab-hero'));
+      await tester.ensureVisible(heroTab);
+      await tester.tap(heroTab);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('features-heroShowAddress-overridden')), findsOneWidget);
+      expect(find.byKey(const ValueKey('features-dailyVerse-disabledHint')), findsOneWidget);
+
+      final pagesTab = find.byKey(const ValueKey('features-tab-pages'));
+      await tester.ensureVisible(pagesTab);
+      await tester.tap(pagesTab);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('footer-showPhones-sectionOff')), findsOneWidget);
+      expect(find.byKey(const ValueKey('footer-showSocials-sectionOff')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 
