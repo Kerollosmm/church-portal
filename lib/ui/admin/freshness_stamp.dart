@@ -15,6 +15,8 @@ class AdminFreshnessStamp extends StatelessWidget {
   final DateTime? nowCairo;
   final bool sectionLevel;
   final double fontSize;
+  final bool showStaleBadge;
+  final int? maxLines;
 
   const AdminFreshnessStamp({
     super.key,
@@ -23,6 +25,8 @@ class AdminFreshnessStamp extends StatelessWidget {
     this.nowCairo,
     this.sectionLevel = false,
     this.fontSize = 11,
+    this.showStaleBadge = true,
+    this.maxLines,
   });
 
   @override
@@ -34,8 +38,13 @@ class AdminFreshnessStamp extends StatelessWidget {
       spacing: 6,
       runSpacing: 4,
       children: [
-        Text(label, style: TextStyle(fontSize: fontSize, color: context.pal.muted)),
-        if (freshness == AdminFreshness.stale)
+        Text(
+          label,
+          maxLines: maxLines,
+          overflow: maxLines == null ? null : TextOverflow.ellipsis,
+          style: TextStyle(fontSize: fontSize, color: context.pal.muted),
+        ),
+        if (showStaleBadge && freshness == AdminFreshness.stale)
           Container(
             key: const ValueKey('stale-stamp-badge'),
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
