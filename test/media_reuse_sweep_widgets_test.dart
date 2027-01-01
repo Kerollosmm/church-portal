@@ -15,6 +15,7 @@ import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/media_picker_dialog.dart';
 import 'package:church_portal/ui/admin/media_sweep_card.dart';
 import 'package:church_portal/ui/admin/pending_delete.dart';
+import 'package:church_portal/ui/widgets/item_image.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -669,10 +670,15 @@ void main() {
         expect(tester.takeException(), isNull, reason: 'adv width=$width locale=$locale');
 
         Future<void> scrollAndTap(Finder target) async {
-          await tester.drag(find.byType(ListView).first, const Offset(0, -500));
-          await tester.pumpAndSettle();
-          await tester.ensureVisible(target);
-          await tester.pumpAndSettle();
+          for (var i = 0; i < 8; i++) {
+            final box = tester.renderObject<RenderBox>(target);
+            final topLeft = box.localToGlobal(Offset.zero);
+            final bottom = topLeft.dy + box.size.height;
+            if (topLeft.dy >= 80 && bottom <= 1320) break;
+            final dy = topLeft.dy < 80 ? 350.0 : -350.0;
+            await tester.drag(find.byType(ListView).first, Offset(0, dy));
+            await tester.pumpAndSettle();
+          }
           await tester.tap(target);
           await tester.pumpAndSettle();
         }
@@ -693,7 +699,14 @@ void main() {
         // 22 orphans * 10,000 B = 220 KB
         expect(find.textContaining('220'), findsWidgets);
 
-        // Delete orphans via confirmNamedAction (reuses audited metadata & uses batch delete)
+        // Fail-closed default: 0 selected, delete button disabled until owner selects items.
+        expect(
+          tester.widget<FilledButton>(find.byKey(const ValueKey('adv-media-delete'))).onPressed,
+          isNull,
+        );
+
+        // Select all scanned orphans, then delete via confirmNamedAction.
+        await scrollAndTap(find.byKey(const ValueKey('adv-media-select-all')));
         await scrollAndTap(find.byKey(const ValueKey('adv-media-delete')));
         expect(find.byType(AlertDialog), findsOneWidget);
         expect(find.textContaining('22'), findsWidgets);
@@ -791,6 +804,9 @@ void main() {
       expect(find.byKey(const ValueKey('adv-orphan-m-raced-orphan')), findsOneWidget);
       expect(find.byKey(const ValueKey('adv-orphan-m-true-orphan')), findsOneWidget);
 
+      // Select both scanned orphans before concurrent reference is added.
+      await scrollAndTap(find.byKey(const ValueKey('adv-media-select-all')));
+
       // Concurrent editor saves a meeting reusing both m-raced-orphan and m-live-legacy AFTER scan!
       repo.collections['meetings']!.add(AdminDoc('m-new', {
         'nameAr': 'اجتماع جديد',
@@ -873,6 +889,164 @@ void main() {
       expect(deleteBtn.onPressed, isNull);
       expect(find.byKey(const ValueKey('adv-orphan-m-orphan-ok')), findsNothing);
       expect(find.byKey(const ValueKey('adv-media-backfill')), findsNothing);
+    });
+
+    testWidgets('MediaSweepCard opt-in selection, Select all/Clear, partial deletion, preview dialog, and reset',
+        (tester) async {
+      final now = DateTime.utc(2026, 11, 29, 12, 0);
+      final uploadedA = DateTime.utc(2026, 11, 10, 9, 0);
+      final uploadedB = DateTime.utc(2026, 11, 15, 14, 0);
+
+      for (final (locale, width) in [
+        (const Locale('ar'), 320.0),
+        (const Locale('en'), 400.0),
+        (const Locale('ar'), 1400.0),
+      ]) {
+        MediaCache.instance.clear();
+        tester.view.physicalSize = Size(width, 1400);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final media = _TrackedMediaRepo(initialItems: [
+          MediaListItem(
+            id: 'm-draft-keep',
+            w: 1200,
+            h: 900,
+            bytes: 30000,
+            createdAt: uploadedA,
+            refs: const [],
+            previewBytes: _tinyPng,
+          ),
+          MediaListItem(
+            id: 'm-old-del',
+            w: 800,
+            h: 600,
+            bytes: 15000,
+            createdAt: uploadedB,
+            refs: const [],
+            previewBytes: _tinyPng,
+          ),
+          MediaListItem(
+            id: 'm-nometa-del',
+            w: null,
+            h: null,
+            bytes: 5000,
+            createdAt: null,
+            refs: const [],
+            previewBytes: _tinyPng,
+          ),
+        ]);
+        final repo = _SweepAdminBackend(trackedMedia: media);
+
+        await tester.pumpWidget(_app(
+          SingleChildScrollView(child: MediaSweepCard(repo: repo, clock: () => now)),
+          locale: locale,
+        ));
+        await tester.pumpAndSettle();
+
+        // 1. Scan: all 3 orphans appear unselected; delete button stays disabled.
+        await tester.tap(find.byKey(const ValueKey('adv-media-scan')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'scan width=$width locale=$locale');
+
+        expect(tester.widget<FilledButton>(find.byKey(const ValueKey('adv-media-delete'))).onPressed, isNull);
+        expect(tester.widget<Checkbox>(find.byKey(const ValueKey('adv-orphan-check-m-draft-keep'))).value, isFalse);
+        expect(tester.widget<Checkbox>(find.byKey(const ValueKey('adv-orphan-check-m-old-del'))).value, isFalse);
+        expect(tester.widget<Checkbox>(find.byKey(const ValueKey('adv-orphan-check-m-nometa-del'))).value, isFalse);
+
+        // Tile metadata displays dimensions and upload date when present.
+        expect(find.textContaining('1200×900'), findsOneWidget);
+        expect(find.textContaining('2026-11-10'), findsOneWidget);
+
+        // 2. Select all selects all 3; Clear selection deselects all 3 and disables delete.
+        await tester.tap(find.byKey(const ValueKey('adv-media-select-all')));
+        await tester.pumpAndSettle();
+        expect(tester.widget<FilledButton>(find.byKey(const ValueKey('adv-media-delete'))).onPressed, isNotNull);
+        expect(tester.widget<Checkbox>(find.byKey(const ValueKey('adv-orphan-check-m-draft-keep'))).value, isTrue);
+        expect(tester.widget<Checkbox>(find.byKey(const ValueKey('adv-orphan-check-m-old-del'))).value, isTrue);
+        expect(tester.widget<Checkbox>(find.byKey(const ValueKey('adv-orphan-check-m-nometa-del'))).value, isTrue);
+
+        await tester.tap(find.byKey(const ValueKey('adv-media-select-all')));
+        await tester.pumpAndSettle();
+        expect(tester.widget<FilledButton>(find.byKey(const ValueKey('adv-media-delete'))).onPressed, isNull);
+        expect(tester.widget<Checkbox>(find.byKey(const ValueKey('adv-orphan-check-m-draft-keep'))).value, isFalse);
+
+        // 3. Open preview dialog by tapping thumbnail; verify uncropped BoxFit.contain,
+        //    InteractiveViewer, metadata, and synchronized Select/Keep toggle.
+        await tester.ensureVisible(find.byKey(const ValueKey('adv-orphan-preview-m-old-del')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('adv-orphan-preview-m-old-del')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'preview width=$width locale=$locale');
+
+        expect(find.byKey(const ValueKey('adv-orphan-preview-dialog')), findsOneWidget);
+        expect(find.byKey(const ValueKey('adv-orphan-preview-viewer')), findsOneWidget);
+        final previewImage = tester.widget<MediaImageView>(
+          find.descendant(
+            of: find.byKey(const ValueKey('adv-orphan-preview-viewer')),
+            matching: find.byType(MediaImageView),
+          ),
+        );
+        expect(previewImage.fit, BoxFit.contain);
+        expect(find.descendant(of: find.byKey(const ValueKey('adv-orphan-preview-dialog')), matching: find.textContaining('800')), findsWidgets);
+        expect(find.descendant(of: find.byKey(const ValueKey('adv-orphan-preview-dialog')), matching: find.textContaining('600')), findsWidgets);
+        expect(find.descendant(of: find.byKey(const ValueKey('adv-orphan-preview-dialog')), matching: find.textContaining('2026-11-15')), findsOneWidget);
+
+        // Toggle selection inside dialog -> tile checkbox synchronizes immediately.
+        await tester.tap(find.byKey(const ValueKey('adv-orphan-preview-toggle')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('adv-orphan-preview-close')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('adv-orphan-preview-dialog')), findsNothing);
+        expect(tester.widget<Checkbox>(find.byKey(const ValueKey('adv-orphan-check-m-old-del'))).value, isTrue);
+
+        // Also select m-nometa-del via tile checkbox directly (leaving m-draft-keep unselected).
+        await tester.ensureVisible(find.byKey(const ValueKey('adv-orphan-check-m-nometa-del')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('adv-orphan-check-m-nometa-del')));
+        await tester.pumpAndSettle();
+        expect(tester.widget<Checkbox>(find.byKey(const ValueKey('adv-orphan-check-m-nometa-del'))).value, isTrue);
+
+        // 4. Confirm partial deletion: 2 items, 20 KB (15 KB + 5 KB).
+        await tester.ensureVisible(find.byKey(const ValueKey('adv-media-delete')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('adv-media-delete')));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.descendant(of: find.byType(AlertDialog), matching: find.textContaining('2')), findsWidgets);
+        expect(find.descendant(of: find.byType(AlertDialog), matching: find.textContaining('20')), findsWidgets);
+
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+
+        // Only the 2 selected items are deleted; m-draft-keep remains visible and unselected.
+        expect(media.deletedIds, unorderedEquals(['m-old-del', 'm-nometa-del']));
+        expect(media.bytesById.containsKey('m-draft-keep'), isTrue);
+        expect(find.byKey(const ValueKey('adv-orphan-m-draft-keep')), findsOneWidget);
+        expect(find.byKey(const ValueKey('adv-orphan-m-old-del')), findsNothing);
+        expect(find.byKey(const ValueKey('adv-orphan-m-nometa-del')), findsNothing);
+        expect(tester.widget<FilledButton>(find.byKey(const ValueKey('adv-media-delete'))).onPressed, isNull);
+
+        // 5. Selecting m-draft-keep then re-scanning or switching repo clears selection.
+        await tester.tap(find.byKey(const ValueKey('adv-orphan-check-m-draft-keep')));
+        await tester.pumpAndSettle();
+        expect(tester.widget<FilledButton>(find.byKey(const ValueKey('adv-media-delete'))).onPressed, isNotNull);
+
+        await tester.tap(find.byKey(const ValueKey('adv-media-scan')));
+        await tester.pumpAndSettle();
+        expect(tester.widget<FilledButton>(find.byKey(const ValueKey('adv-media-delete'))).onPressed, isNull);
+        expect(tester.widget<Checkbox>(find.byKey(const ValueKey('adv-orphan-check-m-draft-keep'))).value, isFalse);
+
+        // Repo change resets scan and selection cleanly.
+        final repo2 = _SweepAdminBackend(trackedMedia: _TrackedMediaRepo(initialItems: const []));
+        await tester.pumpWidget(_app(
+          SingleChildScrollView(child: MediaSweepCard(repo: repo2, clock: () => now)),
+          locale: locale,
+        ));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('adv-orphan-m-draft-keep')), findsNothing);
+        expect(tester.widget<FilledButton>(find.byKey(const ValueKey('adv-media-delete'))).onPressed, isNull);
+      }
     });
   });
 
