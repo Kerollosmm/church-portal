@@ -82,12 +82,20 @@ String isolatePhoneNumbersInText(String text, {required bool isRtl}) {
   });
 }
 
+const _bidiDigits = '0-9٠-٩۰-۹';
+const _bidiPhonePattern = '\\+?[$_bidiDigits](?:[ \\-]?[$_bidiDigits]){6,14}';
+const _bidiNumeralToken =
+    '[$_bidiDigits]+(?:[:/\\-–—.,][$_bidiDigits]+)*%?'
+    '(?:[ ]+[\\-–—][ ]+[$_bidiDigits]+(?:[:/\\-–—.,][$_bidiDigits]+)*%?)*';
+
 final RegExp _embeddedProseNumeralRe = RegExp(
   r'(\u2066[^\u2069]*\u2069|https?://\S+|www\.\S+|\S+@\S+\.\S+)'
-  r'|('
-  r'(?<![0-9٠-٩۰-۹])\+?[0-9٠-٩۰-۹](?:[ \-]?[0-9٠-٩۰-۹]){6,14}(?![0-9٠-٩۰-۹%]|[.,:/\-–—][0-9٠-٩۰-۹])'
-  r'|[0-9٠-٩۰-۹]+(?:[:/\-–—.,][0-9٠-٩۰-۹]+)*%?(?:[ ]+[\-–—][ ]+[0-9٠-٩۰-۹]+(?:[:/\-–—.,][0-9٠-٩۰-۹]+)*%?)*'
-  r')',
+  '|('
+  '(?<![$_bidiDigits])$_bidiPhonePattern'
+  '(?=[ ]*[/,][ ]*$_bidiPhonePattern(?![$_bidiDigits%]|[.:\\-–—][$_bidiDigits])'
+  '|(?![$_bidiDigits%]|[.,:/\\-–—][$_bidiDigits]))'
+  '|$_bidiNumeralToken'
+  ')',
   caseSensitive: false,
 );
 

@@ -1662,6 +1662,61 @@ void _registerDeepLinkAndChurchInfoTests() {
 
       expect(hits, ['pg-open']);
     });
+
+    test('replaceWeekdays season suppresses regular occurrences inside window while keeping occurrences starting outside it', () {
+      final now = CairoTime.at(2027, 4, 14, 10 * 60); // Wednesday 10:00
+      final morningShift = Season(
+        id: 'wed-morning',
+        key: 'wed_morning',
+        nameAr: 'صلاة صباحية',
+        nameEn: 'Morning Shift',
+        startsAt: CairoTime.at(2027, 4, 14, 9 * 60),
+        endsAt: CairoTime.at(2027, 4, 14, 12 * 60),
+        replacesRegular: false,
+        replaceWeekdays: const [3],
+        active: true,
+      );
+      const seasonalWed = Liturgy(
+        id: 'seas-wed-11',
+        type: 'mass',
+        nameAr: 'قداس موسمي 11',
+        nameEn: 'Seasonal 11 Mass',
+        seasonKey: 'wed_morning',
+        weekday: 3,
+        start: '11:00',
+        end: '12:00',
+      );
+      const regWedIn = Liturgy(
+        id: 'reg-wed-10',
+        type: 'mass',
+        nameAr: 'قداس الأربعاء 10',
+        nameEn: 'Regular 10 Mass',
+        weekday: 3,
+        start: '10:00',
+        end: '11:30',
+      );
+      const regWedOut = Liturgy(
+        id: 'reg-wed-18',
+        type: 'mass',
+        nameAr: 'قداس الأربعاء المسائي 18',
+        nameEn: 'Regular 18 Mass',
+        weekday: 3,
+        start: '18:00',
+        end: '20:00',
+      );
+
+      final ids = searchSite(
+        'قداس',
+        SiteSearchInput(
+          now: now,
+          seasons: [morningShift],
+          liturgies: const [seasonalWed, regWedIn, regWedOut],
+        ),
+      ).expand((g) => g.items).map((r) => r.id).toList();
+
+      expect(ids, containsAll(['seas-wed-11', 'reg-wed-18']));
+      expect(ids, isNot(contains('reg-wed-10')));
+    });
   });
 }
 

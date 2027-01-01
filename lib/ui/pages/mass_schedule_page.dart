@@ -42,9 +42,17 @@ const Map<String, List<String>> massSchedulePageStrings = {
     'جدول موسمي إضافي — لا يلغي القداسات الأسبوعية المعتادة',
     'Additive seasonal schedule — regular weekly masses continue',
   ],
+  'seasonRunsAlongsideException': [
+    'جدول موسمي إضافي — يستثني فقط المواعيد التي تحلّ محلّها صلاة موسمية',
+    'Additive seasonal schedule — individual overlapping regular masses are replaced',
+  ],
   'regularScheduleContinuesHint': [
     'تستمر القداسات الأسبوعية المعتادة طوال الأسبوع إلى جانب صلوات الموسم أعلاه.',
     'Regular weekly masses continue throughout the week alongside the active seasonal services above.',
+  ],
+  'regularScheduleExceptedHint': [
+    'تستمر القداسات الأسبوعية المعتادة إلى جانب صلوات الموسم أعلاه، باستثناء المواعيد الموضّح عدم إقامتها.',
+    'Regular weekly masses continue alongside the active seasonal services above, except where a card notes it is not held.',
   ],
 };
 
@@ -514,6 +522,10 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       index: scheduleIndex,
     );
     final combinedMode = classifyActiveSeasonsMode(activeNow);
+    final isPureAdditive = combinedMode == SeasonMode.additive;
+    final activeHasExceptions = isPureAdditive &&
+        revivals.isNotEmpty &&
+        seasonsSupersedeRegularOccurrences(liturgies: all, seasons: activeNow, now: now, index: scheduleIndex);
     final showWeekday = _tab == ScheduleTab.all || _tab == ScheduleTab.other;
     // Regular services a season supersedes today: the same function as the
     // home card, so the tab marks them «لا يُقام اليوم» (ADR-050).
@@ -573,12 +585,24 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
                     _westernBidiScheduleText(formatSeasonDateRange(e.key, arabic: context.isAr)),
                   ),
                 ),
-              if (classifySeasonMode(e.key) == SeasonMode.additive)
-                Padding(
-                  key: ValueKey('additiveSeasonNote-${e.key.id}'),
-                  padding: const EdgeInsets.only(bottom: Space.s),
-                  child: IconLine(Icons.info_outline_rounded, context.tr('seasonRunsAlongsideRegular')),
-                ),
+              if (isPureAdditive && classifySeasonMode(e.key) == SeasonMode.additive)
+                if (seasonsSupersedeRegularOccurrences(
+                  liturgies: all,
+                  seasons: [e.key],
+                  now: now,
+                  index: scheduleIndex,
+                ))
+                  Padding(
+                    key: ValueKey('additiveSeasonExceptionNote-${e.key.id}'),
+                    padding: const EdgeInsets.only(bottom: Space.s),
+                    child: IconLine(Icons.info_outline_rounded, context.tr('seasonRunsAlongsideException')),
+                  )
+                else
+                  Padding(
+                    key: ValueKey('additiveSeasonNote-${e.key.id}'),
+                    padding: const EdgeInsets.only(bottom: Space.s),
+                    child: IconLine(Icons.info_outline_rounded, context.tr('seasonRunsAlongsideRegular')),
+                  ),
               if (!e.key.program.isEmpty)
                 Padding(padding: const EdgeInsets.only(bottom: Space.s), child: ProgramDetails(e.key.program)),
               // No audience chips in this view: never filter (Sentry review).
@@ -607,11 +631,14 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         )
       else
         const SizedBox(height: 14),
-      if (revivals.isNotEmpty && combinedMode == SeasonMode.additive)
+      if (revivals.isNotEmpty && isPureAdditive)
         Padding(
-          key: const Key('regularScheduleContinuesHint'),
+          key: Key(activeHasExceptions ? 'regularScheduleExceptedHint' : 'regularScheduleContinuesHint'),
           padding: const EdgeInsets.only(bottom: Space.m),
-          child: IconLine(Icons.calendar_today_rounded, context.tr('regularScheduleContinuesHint')),
+          child: IconLine(
+            Icons.calendar_today_rounded,
+            context.tr(activeHasExceptions ? 'regularScheduleExceptedHint' : 'regularScheduleContinuesHint'),
+          ),
         ),
       Wrap(
         spacing: 8,

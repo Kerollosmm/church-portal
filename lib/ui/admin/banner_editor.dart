@@ -13,6 +13,7 @@ import '../../domain/revisions.dart';
 import 'admin_action_guard.dart';
 import 'admin_draft_store.dart';
 import 'admin_form_draft.dart';
+import 'admin_schedule_boundaries.dart' show SeasonPresetBoundaryTimer;
 import 'admin_section_card.dart';
 import 'admin_strings.dart';
 import 'admin_validation_feedback.dart';
@@ -42,7 +43,7 @@ class BannerScreen extends StatefulWidget {
   State<BannerScreen> createState() => _BannerScreenState();
 }
 
-typedef _BannerTargetsSnapshot = ({
+typedef BannerTargetsSnapshot = ({
   List<LinkTarget> targets,
   Set<String>? pageSlugs,
   Set<String>? categorySlugs,
@@ -58,10 +59,22 @@ class _BannerScreenState extends State<BannerScreen> {
   bool _entriesOk = false;
   int _targetLoadGen = 0;
 
+  late final SeasonPresetBoundaryTimer _presetBoundaryTimer = SeasonPresetBoundaryTimer(
+    onBoundary: () {
+      if (mounted) setState(() {});
+    },
+  );
+
   @override
   void initState() {
     super.initState();
     _loadTargets();
+  }
+
+  @override
+  void dispose() {
+    _presetBoundaryTimer.cancel();
+    super.dispose();
   }
 
   @override
@@ -79,7 +92,7 @@ class _BannerScreenState extends State<BannerScreen> {
     }
   }
 
-  _BannerTargetsSnapshot _snapshotFor(FeatureSettings effectiveFeatures, DateTime nowUtc) {
+  BannerTargetsSnapshot _snapshotFor(FeatureSettings effectiveFeatures, DateTime nowUtc) {
     if (!_targetsLoaded) {
       return (
         targets: linkTargets(features: effectiveFeatures, now: nowUtc),
@@ -182,6 +195,7 @@ class _BannerScreenState extends State<BannerScreen> {
         required onClean,
       }) {
         final nowUtc = (widget.now?.call() ?? CairoTime.now()).toUtc();
+        _presetBoundaryTimer.sync(initial.seasonPreset, nowUtc);
         final effectiveInitial = initial.effectiveAt(nowUtc);
         final snapshot = _snapshotFor(effectiveInitial, nowUtc);
         return BannerEditor(
@@ -199,6 +213,8 @@ class _BannerScreenState extends State<BannerScreen> {
           targets: snapshot.targets,
           pageSlugs: snapshot.pageSlugs,
           categorySlugs: snapshot.categorySlugs,
+          snapshotFeatures: effectiveInitial,
+          resolveTargetsSnapshot: _snapshotFor,
           now: widget.now,
           actionGuard: AdminActionGuardScope.maybeOf(context),
         );
@@ -222,6 +238,8 @@ class BannerEditor extends StatefulWidget {
   final List<LinkTarget>? targets;
   final Set<String>? pageSlugs;
   final Set<String>? categorySlugs;
+  final FeatureSettings? snapshotFeatures;
+  final BannerTargetsSnapshot Function(FeatureSettings effective, DateTime nowUtc)? resolveTargetsSnapshot;
   final DateTime Function()? now;
   final AdminActionGuard? actionGuard;
   final AdminDraftStore? draftStore;
@@ -242,6 +260,8 @@ class BannerEditor extends StatefulWidget {
     this.targets,
     this.pageSlugs,
     this.categorySlugs,
+    this.snapshotFeatures,
+    this.resolveTargetsSnapshot,
     this.now,
     this.actionGuard,
     this.draftStore,
@@ -266,6 +286,21 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
   final _bannerLinkFocus = FocusNode();
   bool? _previewArabic;
   late final AdminFormDraftHelper _draftHelper;
+  FeatureSettings? _snapshotEffective;
+  ({List<LinkTarget>? targets, Set<String>? pageSlugs, Set<String>? categorySlugs})? _liveSnapshot;
+  late final SeasonPresetBoundaryTimer _presetBoundaryTimer = SeasonPresetBoundaryTimer(
+    onBoundary: () {
+      if (!mounted) return;
+      setState(() => _liveSnapshot = null);
+      _syncPresetBoundaryTimer();
+    },
+  );
+
+  DateTime _nowUtc() => (widget.now?.call() ?? CairoTime.now()).toUtc();
+
+  void _syncPresetBoundaryTimer() {
+    _presetBoundaryTimer.sync(_f.seasonPreset, _nowUtc());
+  }
 
   @override
   AdminActionGuard? get externalActionGuard => widget.actionGuard;
@@ -301,6 +336,8 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
   @override
   void initState() {
     super.initState();
+    _snapshotEffective = widget.snapshotFeatures;
+    _syncPresetBoundaryTimer();
     _draftHelper = AdminFormDraftHelper(
       formId: 'banner_editor',
       store: widget.draftStore,
@@ -317,10 +354,27 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
   }
 
   @override
+  void didUpdateWidget(covariant BannerEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.snapshotFeatures != oldWidget.snapshotFeatures ||
+        widget.targets != oldWidget.targets ||
+        widget.pageSlugs != oldWidget.pageSlugs ||
+        widget.categorySlugs != oldWidget.categorySlugs ||
+        widget.resolveTargetsSnapshot != oldWidget.resolveTargetsSnapshot) {
+      _snapshotEffective = widget.snapshotFeatures;
+      _liveSnapshot = null;
+    }
+    if (widget.now != oldWidget.now) {
+      _syncPresetBoundaryTimer();
+    }
+  }
+
+  @override
   void clearDraft() => _draftHelper.clear();
 
   @override
   void dispose() {
+    _presetBoundaryTimer.cancel();
     _bannerArFocus.dispose();
     _bannerEnFocus.dispose();
     _bannerLinkFocus.dispose();
@@ -383,6 +437,7 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
       dirty = _computeDirty(next);
       if (showErrorSummary && _collectErrors(context).isEmpty) showErrorSummary = false;
     });
+    _syncPresetBoundaryTimer();
     _draftHelper.scheduleSave();
     if (wasDirty && !dirty && !saving) {
       widget.onClean?.call();
@@ -402,13 +457,39 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
     }
   }
 
-  FeatureSettings _effective(FeatureSettings base) =>
-      base.effectiveAt((widget.now?.call() ?? CairoTime.now()).toUtc());
+  static bool _sameBannerRouteFlags(FeatureSettings a, FeatureSettings b) {
+    for (final s in Sections.all) {
+      if (a.enabled(s) != b.enabled(s)) return false;
+    }
+    return a.aboutMilestones == b.aboutMilestones && a.pushSettings.enabled == b.pushSettings.enabled;
+  }
+
+  ({List<LinkTarget>? targets, Set<String>? pageSlugs, Set<String>? categorySlugs}) _currentSnapshot(
+    FeatureSettings effective,
+    DateTime nowUtc,
+  ) {
+    final resolver = widget.resolveTargetsSnapshot;
+    final baseline = _liveSnapshot != null ? _snapshotEffective : widget.snapshotFeatures;
+    if (resolver != null && (baseline == null || !_sameBannerRouteFlags(effective, baseline))) {
+      final next = resolver(effective, nowUtc);
+      _snapshotEffective = effective;
+      _liveSnapshot = next;
+      return next;
+    }
+    if (_liveSnapshot != null) return _liveSnapshot!;
+    return (
+      targets: widget.targets,
+      pageSlugs: widget.pageSlugs,
+      categorySlugs: widget.categorySlugs,
+    );
+  }
 
   List<LinkTarget> get _linkTargets {
-    final effective = _effective(_f);
+    final nowUtc = _nowUtc();
+    final effective = _f.effectiveAt(nowUtc);
+    final snap = _currentSnapshot(effective, nowUtc);
     return [
-      for (final t in widget.targets ?? builtInLinkTargets)
+      for (final t in snap.targets ?? builtInLinkTargets)
         if (effective.routeEnabled(t.path)) t,
     ];
   }
@@ -450,6 +531,7 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
             _f = collected;
             _savedBaseline = collected;
             dirty = false;
+            _syncPresetBoundaryTimer();
           },
         ),
       );
@@ -460,6 +542,7 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
     _bannerAr.text = _savedBaseline.bannerAr;
     _bannerEn.text = _savedBaseline.bannerEn;
     _bannerLink.text = _savedBaseline.bannerLink;
+    _syncPresetBoundaryTimer();
   }
 
   @override
@@ -587,13 +670,15 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
     if (norm.isEmpty || !isInternalAppLink(norm)) return false;
     final canon = canonicalRoute(norm);
     if (canon == null) return true;
-    final effective = _effective(collected);
+    final nowUtc = _nowUtc();
+    final effective = collected.effectiveAt(nowUtc);
+    final snap = _currentSnapshot(effective, nowUtc);
     return !effective.routeEnabled(canon) ||
         resolvePublicLink(
               norm,
               features: effective,
-              pageSlugs: widget.pageSlugs,
-              categorySlugs: widget.categorySlugs,
+              pageSlugs: snap.pageSlugs,
+              categorySlugs: snap.categorySlugs,
             ) ==
             null;
   }
@@ -609,11 +694,14 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
     final link = collected.bannerLink;
     if (link.isEmpty || link.length > 500) return false;
     if (!isValidUrl(link, allowPath: true, publicRouteOnly: true)) return false;
+    final nowUtc = _nowUtc();
+    final effective = collected.effectiveAt(nowUtc);
+    final snap = _currentSnapshot(effective, nowUtc);
     return resolvePublicLink(
           link,
-          features: _effective(collected),
-          pageSlugs: widget.pageSlugs,
-          categorySlugs: widget.categorySlugs,
+          features: effective,
+          pageSlugs: snap.pageSlugs,
+          categorySlugs: snap.categorySlugs,
         ) !=
         null;
   }
@@ -673,7 +761,8 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
     final norm = normalizeUrlInput(_bannerLink.text);
     final canon = canonicalRoute(norm);
     if (canon == null) return null;
-    final effective = _effective(_f);
+    final nowUtc = _nowUtc();
+    final effective = _f.effectiveAt(nowUtc);
     if (!effective.routeEnabled(canon)) {
       return _inlineNotice(
         context,
@@ -681,11 +770,12 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
         message: context.tr('bannerLinkDisabledRoute'),
       );
     }
+    final snap = _currentSnapshot(effective, nowUtc);
     final resolved = resolvePublicLink(
       norm,
       features: effective,
-      pageSlugs: widget.pageSlugs,
-      categorySlugs: widget.categorySlugs,
+      pageSlugs: snap.pageSlugs,
+      categorySlugs: snap.categorySlugs,
     );
     if (resolved != null) return null;
     final key = canon.startsWith('/section/') ? 'bannerLinkUnavailableSection' : 'bannerLinkUnavailablePage';

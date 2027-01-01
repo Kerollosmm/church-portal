@@ -2,6 +2,8 @@
 // Zero Flutter or Firebase imports so matching/normalization are unit-tested
 // directly and shared with the admin list search without duplicating logic.
 
+import 'package:timezone/timezone.dart' as tz show TZDateTime;
+
 import 'bidi.dart';
 import 'cairo_time.dart';
 import 'custom_content.dart';
@@ -14,8 +16,10 @@ import 'schedule.dart'
         ScheduleIndex,
         activeSeasonsAt,
         announcedSeasonsAt,
+        buildLiturgyOccurrence,
         isMeetingsPausedAt,
         isSeasonActiveAt,
+        isSeasonActiveOnDay,
         isWithinValidityDates,
         scheduleTabForWeekday,
         scheduleTabQuerySlug,
@@ -718,17 +722,19 @@ bool _isRegularLiturgiesPausedAt(
   return preset.isStaged ? preset.seasonRunningAt(instant) : !preset.expiredAt(instant);
 }
 
-Set<int> _supersededRegularWeekdaysAt(
+Map<int, List<Season>> _supersededRegularSeasonsByWeekdayAt(
   List<Season> activeSeasons,
   ScheduleIndex scheduleIndex,
 ) {
-  final weekdays = <int>{};
+  final byWeekday = <int, List<Season>>{};
   for (final s in activeSeasons) {
     if (s.replacesRegular || s.replaceWeekdays.isEmpty) continue;
     final bounded = s.startsAt != null && s.endsAt != null;
     if (bounded) {
       if (seasonHasVisibleWindowPrayer(s, scheduleIndex)) {
-        weekdays.addAll(s.replaceWeekdays);
+        for (final w in s.replaceWeekdays) {
+          (byWeekday[w] ??= <Season>[]).add(s);
+        }
       }
       continue;
     }
@@ -739,25 +745,47 @@ Set<int> _supersededRegularWeekdaysAt(
           l.date == null &&
           l.weekday == w &&
           (!l.sample || !scheduleIndex.seasonHasRealServicesFor(s)))) {
-        weekdays.add(w);
+        (byWeekday[w] ??= <Season>[]).add(s);
       }
     }
   }
-  return weekdays;
+  return byWeekday;
+}
+
+bool _isRegularOccurrenceSupersededBySeasons(
+  Liturgy l,
+  List<Season> replacingSeasons,
+  tz.TZDateTime todayStart,
+) {
+  final w = l.weekday;
+  if (w == null || replacingSeasons.isEmpty) return false;
+  final offset = (w - todayStart.weekday + 7) % 7;
+  final occDay = CairoTime.at(todayStart.year, todayStart.month, todayStart.day + offset);
+  final occ = buildLiturgyOccurrence(l, occDay, offset);
+  if (occ != null) {
+    return replacingSeasons.any((s) => isSeasonActiveAt(s, occ.start));
+  }
+  return replacingSeasons.any((s) => isSeasonActiveOnDay(s, occDay));
 }
 
 bool _isRegularLiturgyVisible(
   Liturgy l,
-  DateTime? todayStart,
-  DateTime? cairoNow, {
+  tz.TZDateTime? todayStart,
+  tz.TZDateTime? cairoNow, {
   required bool regularPaused,
-  required Set<int> suppressedWeekdays,
+  required Map<int, List<Season>> suppressedByWeekday,
 }) {
   if (!l.visible || (l.seasonKey != null && l.seasonKey!.isNotEmpty)) return false;
   if (_isBeforeToday(l.date, todayStart)) return false;
   if (l.date == null) {
     if (regularPaused) return false;
-    if (l.weekday != null && suppressedWeekdays.contains(l.weekday)) return false;
+    final w = l.weekday;
+    if (w != null && todayStart != null) {
+      final replacing = suppressedByWeekday[w];
+      if (replacing != null && _isRegularOccurrenceSupersededBySeasons(l, replacing, todayStart)) {
+        return false;
+      }
+    }
     if (cairoNow != null) return isWithinValidityDates(l.validFrom, l.validUntil, cairoNow);
   }
   return true;
@@ -879,7 +907,8 @@ List<_IndexedSearchEntry> _indexLiturgies(SiteSearchInput input) {
   final visibleAll = [for (final l in input.liturgies) if (l.visible) l];
   final scheduleIndex = ScheduleIndex(liturgies: visibleAll, seasons: effectiveSeasons);
   final regularPaused = hasNow && _isRegularLiturgiesPausedAt(input.now!, effectiveFeatures, effectiveSeasons);
-  final suppressedWeekdays = hasNow ? _supersededRegularWeekdaysAt(activeNow, scheduleIndex) : const <int>{};
+  final suppressedByWeekday =
+      hasNow ? _supersededRegularSeasonsByWeekdayAt(activeNow, scheduleIndex) : const <int, List<Season>>{};
 
   final seasonalMap = seasonalSchedule(announced, visibleAll, context: effectiveSeasons, now: input.now, index: scheduleIndex);
   final seenIds = <String>{};
@@ -911,7 +940,7 @@ List<_IndexedSearchEntry> _indexLiturgies(SiteSearchInput input) {
             todayStart,
             cairoNow,
             regularPaused: regularPaused,
-            suppressedWeekdays: suppressedWeekdays,
+            suppressedByWeekday: suppressedByWeekday,
           ) &&
           seenIds.add(l.id))
         l,

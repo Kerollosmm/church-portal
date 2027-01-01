@@ -539,5 +539,47 @@ void main() {
       expect(f.effectiveAt(end).heroSeasonTint, isFalse);
       expect(f.effectiveAt(end).heroMotion, isTrue);
     });
+
+    test('seasonsSupersedeRegularOccurrences detects time overlaps, replacesDay, and dated overrides accurately', () {
+      final s = season('add', 'add_k', cairo(2027, 4, 12), cairo(2027, 4, 25, 23, 59));
+      final regMon = lit('reg-mon', weekday: 1, start: '07:00', end: '09:00');
+      final nonOverlappingPraise = lit('praise', weekday: 1, start: '22:00', end: '23:30', type: 'praise', season: 'add_k');
+      expect(
+        seasonsSupersedeRegularOccurrences(
+          liturgies: [regMon, nonOverlappingPraise],
+          seasons: [s],
+          now: cairo(2027, 4, 12, 6),
+        ),
+        isFalse,
+      );
+
+      final overlappingMass = lit('seas-mon', weekday: 1, start: '06:00', end: '08:00', season: 'add_k');
+      expect(
+        seasonsSupersedeRegularOccurrences(
+          liturgies: [regMon, overlappingMass],
+          seasons: [s],
+          now: cairo(2027, 4, 12, 6),
+        ),
+        isTrue,
+      );
+
+      final datedOverrideNextWeek = lit(
+        'feast-wed',
+        date: DateTime(2027, 4, 21),
+        start: '12:00',
+        end: '14:00',
+        season: 'add_k',
+        replacesDay: true,
+      );
+      final regWed = lit('reg-wed', weekday: 3, start: '07:00', end: '09:00');
+      expect(
+        seasonsSupersedeRegularOccurrences(
+          liturgies: [regWed, datedOverrideNextWeek],
+          seasons: [s],
+          now: cairo(2027, 4, 12, 6),
+        ),
+        isTrue,
+      );
+    });
   });
 }

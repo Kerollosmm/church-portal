@@ -1143,6 +1143,84 @@ void main() {
         await tester.pumpAndSettle();
       },
     );
+
+    testWidgets(
+      'BannerScreen refreshes target snapshot at hideMeetings preset boundary during ordinary typing',
+      (tester) async {
+        registerAdminStrings();
+        tester.view.physicalSize = const Size(1200, 2400);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        var nowUtc = DateTime.utc(2027, 4, 15, 12, 0, 0);
+        final presetMap = SeasonPreset(
+          seasonId: 'hw',
+          seasonKey: 'holy_week',
+          appliedAt: DateTime.utc(2027, 4, 10),
+          startsAt: DateTime.utc(2027, 4, 14),
+          endsAt: DateTime.utc(2027, 4, 15, 12, 0, 1),
+          options: const [PresetOption.hideMeetings],
+          isStaged: true,
+        ).toMap();
+        final repo = TestAdminBackend(
+          initialDocs: {
+            'settings/features': {
+              'bannerEnabled': true,
+              'bannerAr': 'إعلان',
+              'bannerEn': 'Announcement',
+              'bannerLink': '/news',
+              'sections': {
+                Sections.meetings: true,
+                Sections.customPages: true,
+                Sections.customSections: true,
+              },
+              'seasonPreset': presetMap,
+            },
+          },
+          initialCollections: {
+            'pages': const [
+              AdminDoc('p-meet', {
+                'slug': 'meetings-guide',
+                'titleAr': 'دليل الاجتماعات',
+                'titleEn': 'Meetings Guide',
+                'placement': PagePlacements.section,
+                'categoryId': BuiltInSections.meetings,
+                'visible': true,
+                'order': 0,
+              }),
+            ],
+            'categories': const [],
+            'entries': const [],
+          },
+        );
+
+        await tester.pumpWidget(adminTestApp(
+          locale: const Locale('en'),
+          Scaffold(body: BannerScreen(repo: repo, now: () => nowUtc)),
+        ));
+        await tester.pumpAndSettle();
+
+        // Advance past hideMeetings expiry and immediately type without a shell refresh.
+        nowUtc = DateTime.utc(2027, 4, 15, 12, 0, 2);
+        await tester.enterText(find.byKey(const ValueKey('features-bannerLink')), '/page/meetings-guide');
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsNothing);
+        expect(find.byKey(const ValueKey('banner-link-disabled-route')), findsNothing);
+        final previewLearnMore = find.descendant(
+          of: find.byKey(const ValueKey('banner-mobile-preview')),
+          matching: find.text('Learn more'),
+        );
+        expect(previewLearnMore, findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('linkPick-bannerLink')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('linkTarget-/page/meetings-guide')), findsOneWidget);
+        expect(find.byKey(const ValueKey('linkTarget-/church-education')), findsOneWidget);
+        Navigator.of(tester.element(find.byKey(const ValueKey('linkTarget-/page/meetings-guide')))).pop();
+        await tester.pumpAndSettle();
+      },
+    );
   });
 }
 

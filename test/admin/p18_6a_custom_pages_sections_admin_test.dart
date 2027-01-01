@@ -2627,6 +2627,18 @@ void main() {
               '/church-education': LinkTargetStatus.disabledRoute,
             },
             previewPageSlugs: const {},
+            linkPreviewSource: const CustomLinkPreviewSource(
+              pages: [
+                CustomPage(
+                  id: 'p-meet',
+                  slug: 'meetings-guide',
+                  titleAr: 'دليل الاجتماعات',
+                  placement: PagePlacements.section,
+                  categoryId: BuiltInSections.meetings,
+                  visible: true,
+                ),
+              ],
+            ),
             onSave: (_) async {},
           ),
           locale: const Locale('ar'),
