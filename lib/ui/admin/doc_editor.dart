@@ -5739,10 +5739,10 @@ class DocEditorState extends State<DocEditor> {
 
   Future<void> _removeObjectRow(FieldDef f, int index) => _actionGuard.runExclusive(() async {
         if (_saving || _reverting) return;
-        final rows = _rows[f.key];
-        if (rows == null || index < 0 || index >= rows.length) return;
+        final initialRows = _rows[f.key];
+        if (initialRows == null || index < 0 || index >= initialRows.length) return;
+        final row = initialRows[index];
         if (identical(widget.fields, seasonSettingsDoc.fields) && (f.key == 'venues' || f.key == 'audiences')) {
-          final row = rows[index];
           final key = row.text['key']?.text.trim() ?? '';
           if (key.isNotEmpty) {
             final fieldKey = f.key == 'venues' ? 'venue' : 'audience';
@@ -5782,39 +5782,36 @@ class DocEditorState extends State<DocEditor> {
                 ),
               );
               if (confirmed != true || !mounted) return;
-              final currentRows = _rows[f.key];
-              if (currentRows == null || !currentRows.contains(row)) return;
-              index = currentRows.indexOf(row);
             }
           }
         }
         if (f.key == 'methods') {
-          final row = rows[index];
           final confirmed = await _confirmRemoveMethod(row);
           if (!confirmed || !mounted) return;
-          final currentRows = _rows[f.key];
-          if (currentRows == null || !currentRows.contains(row)) return;
-          index = currentRows.indexOf(row);
         }
         if (!mounted) return;
-        final removed = rows[index];
+        final rows = _rows[f.key];
+        if (rows == null) return;
+        final removeIdx = rows.indexOf(row);
+        if (removeIdx < 0) return;
+        final removed = rows[removeIdx];
         setState(() {
-          rows.removeAt(index);
+          rows.removeAt(removeIdx);
           if (_pendingErrorFocus != null && removed.ownsFocusNode(_pendingErrorFocus!.focusNode)) {
             _clearPendingErrorFocus();
           }
           if (f.collapsibleRows) {
             final expanded = _expandedRow[f.key];
-            if (expanded == index) {
+            if (expanded == removeIdx) {
               _expandedRow[f.key] = null;
-            } else if (expanded != null && expanded > index) {
+            } else if (expanded != null && expanded > removeIdx) {
               _expandedRow[f.key] = expanded - 1;
             }
           }
           _markFieldEdited(syncErrorSummary: true);
         });
         if (f.key == 'blocks' || f.key == 'methods') {
-          final restoreIdx = index;
+          final restoreIdx = removeIdx;
           _showRemovalUndoSnack(
             message: context.tr(f.key == 'methods' ? 'methodRemovedUndo' : 'blockRemovedUndo'),
             onUndo: () {

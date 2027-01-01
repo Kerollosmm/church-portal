@@ -20,7 +20,6 @@ void _setViewport(WidgetTester tester, {Size size = const Size(1200, 2200)}) {
 
 class _RevisionBackend extends TestAdminBackend {
   final Map<String, AdminRevision> revisions;
-  Completer<void>? revertGate;
 
   _RevisionBackend({
     super.initialDocs,
@@ -30,29 +29,6 @@ class _RevisionBackend extends TestAdminBackend {
   @override
   Future<AdminRevision?> getRevision(String collection, String docId) async =>
       revisions['$collection/$docId'];
-
-  @override
-  Future<RevertResult> revertWithRevision({
-    required AdminRevision revision,
-    required List<Map<String, dynamic>> docWriteChunks,
-    required Map<String, dynamic> currentDocData,
-    required DateTime? expectedDocUpdatedAt,
-    required DateTime? expectedRevSavedAt,
-    required AdminRevision? Function(Map<String, dynamic> preRevertDoc, AdminRevision currentRev) buildSwappedRevision,
-    RevertExtraPlan? extraPlan,
-  }) async {
-    final gate = revertGate;
-    if (gate != null && !gate.isCompleted) await gate.future;
-    return super.revertWithRevision(
-      revision: revision,
-      docWriteChunks: docWriteChunks,
-      currentDocData: currentDocData,
-      expectedDocUpdatedAt: expectedDocUpdatedAt,
-      expectedRevSavedAt: expectedRevSavedAt,
-      buildSwappedRevision: buildSwappedRevision,
-      extraPlan: extraPlan,
-    );
-  }
 }
 
 const _faqFields = [
