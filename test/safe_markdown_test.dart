@@ -719,7 +719,7 @@ void main() {
       expect(out, isNot(contains('\n\n\n')));
       expect(out, startsWith('مواعيد القداسات\n\n'));
       expect(out, contains('• الجمعة: \u206607:00\u2069 ص\n  • قداس ثانٍ: \u206609:00\u2069 ص'));
-      expect(out, contains('\n1. اتصل بالكنيسة\n2. أو زر الصفحة و صورة'));
+      expect(out, contains('\n\u20661.\u2069 اتصل بالكنيسة\n\u20662.\u2069 أو زر الصفحة و صورة'));
       for (final line in out.split('\n')) {
         expect(line, equals(line.trimRight()));
       }
@@ -778,6 +778,20 @@ void main() {
       expect(out, contains('\u20662026-12-26\u2069'));
       expect(out, contains('\u2066https://example.org/2026-12-26\u2069.'));
       // Verify isolates are strictly balanced and never nested.
+      var depth = 0;
+      for (final r in out.runes) {
+        if (r == 0x2066) depth++;
+        if (r == 0x2069) depth--;
+        expect(depth, inInclusiveRange(0, 1));
+      }
+      expect(depth, 0);
+    });
+
+    test('isolates Arabic-Indic numbered list markers in RTL plain text with balanced isolates', () {
+      const md = '١. قداس الجمعة الساعة ٧:٠٠ ص\n٢) قداس الأحد الساعة ٩:٠٠ ص';
+      final out = formatAssistantPlainText(md);
+      expect(out, isNot(matches(RegExp(r'[٠-٩۰-۹]'))));
+      expect(out, '\u20661.\u2069 قداس الجمعة الساعة \u20667:00\u2069 ص\n\u20662.\u2069 قداس الأحد الساعة \u20669:00\u2069 ص');
       var depth = 0;
       for (final r in out.runes) {
         if (r == 0x2066) depth++;

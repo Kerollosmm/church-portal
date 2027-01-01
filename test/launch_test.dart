@@ -89,6 +89,28 @@ void main() {
     expect(await openUrl('https://wa.me/?text=hello'), isFalse);
   });
 
+  test('openWhatsApp returns true on launch success and false on failure or PlatformException', () async {
+    final calls = installMockLauncher();
+    expect(await openWhatsApp('', text: 'hello church'), isTrue);
+    expect(calls, hasLength(1));
+    expect(calls.single['url'], 'https://wa.me/?text=hello%20church');
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'launch') return false;
+      if (call.method == 'canLaunch') return true;
+      return null;
+    });
+    expect(await openWhatsApp('', text: 'hello church'), isFalse);
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'launch') throw PlatformException(code: 'UNAVAILABLE');
+      return true;
+    });
+    expect(await openWhatsApp('', text: 'hello church'), isFalse);
+  });
+
   test('mapsSearchUrl returns valid http(s) mapsUrl and falls back on custom schemes', () {
     ChurchSettings settingsWith(String mapsUrl) => ChurchSettings(
       nameAr: 'كنيسة',

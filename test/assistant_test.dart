@@ -2018,8 +2018,10 @@ void main() {
   group('PR4 — /ask UI simplification, WCAG AA, BiDi, and 0 seasonsProvider subscriptions', () {
     testWidgets('AssistantGate meets WCAG AA in goldenHour/holyWeek, >=48px, BiDi phone, 928 width, 0 seasons', _testPr4Gate);
     testWidgets('/ask uses 928 width, Western BiDi counters/markdown, thinking label, 0 seasonsProvider', _testPr4ActiveAsk);
-    testWidgets('/ask renders 1-tap Copy & WhatsApp Share on answer/refused/sourceSearch with >=48px, contrast & 0 seasons',
+    testWidgets('/ask renders 1-tap Copy & WhatsApp Share only on answer (not refused/sourceSearch) with >=48px, contrast & 0 seasons',
         _testReplyCopyAndWhatsAppShare);
+    testWidgets('/ask WhatsApp Share falls back to clipboard copy snackbar when launch fails',
+        _testReplyWhatsAppLaunchFallback);
     testWidgets('/ask Copy shows fallback snackbar when clipboard fails and retrying bubbles omit share row',
         _testReplyCopyFallbackAndRetrying);
     testWidgets('/ask composer disclaimer renders in empty, active & quota-exhausted states with WCAG AA contrast & 0 seasons',
@@ -2324,7 +2326,7 @@ Future<void> _testReplyCopyAndWhatsAppShare(WidgetTester tester) async {
     ScaffoldMessenger.of(tester.element(find.byType(AssistantPage))).clearSnackBars();
     await tester.pumpAndSettle();
 
-    // Submit refused and sourceSearch outcomes and verify all three reply bubbles render >=48x48 WCAG AA buttons.
+    // Submit refused and sourceSearch outcomes and verify only answer renders Copy & WhatsApp Share.
     model.reply = outOfScopeToken;
     await tester.enterText(find.byKey(const Key('askInput')), 'احكي لي نكتة');
     await tester.pump();
@@ -2338,23 +2340,66 @@ Future<void> _testReplyCopyAndWhatsAppShare(WidgetTester tester) async {
     await tester.pumpAndSettle();
 
     // User messages are indices 0, 2, 4; assistant replies are indices 1 (answer), 3 (refused), 5 (sourceSearch).
-    for (final userIdx in [0, 2, 4]) {
-      expect(find.byKey(Key('askCopyButton_$userIdx')), findsNothing);
-      expect(find.byKey(Key('askWhatsAppShareButton_$userIdx')), findsNothing);
+    for (final noShareIdx in [0, 2, 3, 4, 5]) {
+      expect(find.byKey(Key('askCopyButton_$noShareIdx')), findsNothing, reason: '$themeKey msg $noShareIdx');
+      expect(find.byKey(Key('askWhatsAppShareButton_$noShareIdx')), findsNothing, reason: '$themeKey msg $noShareIdx');
     }
-    for (final replyIdx in [1, 3, 5]) {
-      final copyBtn = find.byKey(Key('askCopyButton_$replyIdx'));
-      final waBtn = find.byKey(Key('askWhatsAppShareButton_$replyIdx'));
-      expect(copyBtn, findsOneWidget, reason: '$themeKey reply $replyIdx');
-      expect(waBtn, findsOneWidget, reason: '$themeKey reply $replyIdx');
-      expect(tester.getSize(copyBtn).width, greaterThanOrEqualTo(48));
-      expect(tester.getSize(copyBtn).height, greaterThanOrEqualTo(48));
-      expect(tester.getSize(waBtn).width, greaterThanOrEqualTo(48));
-      expect(tester.getSize(waBtn).height, greaterThanOrEqualTo(48));
-      _expectBtnContrast(tester.widget<OutlinedButton>(copyBtn).style);
-      _expectBtnContrast(tester.widget<OutlinedButton>(waBtn).style);
-    }
+    final copyBtn = find.byKey(const Key('askCopyButton_1'));
+    final waBtn = find.byKey(const Key('askWhatsAppShareButton_1'));
+    expect(copyBtn, findsOneWidget, reason: '$themeKey answer');
+    expect(waBtn, findsOneWidget, reason: '$themeKey answer');
+    expect(tester.getSize(copyBtn).width, greaterThanOrEqualTo(48));
+    expect(tester.getSize(copyBtn).height, greaterThanOrEqualTo(48));
+    expect(tester.getSize(waBtn).width, greaterThanOrEqualTo(48));
+    expect(tester.getSize(waBtn).height, greaterThanOrEqualTo(48));
+    _expectBtnContrast(tester.widget<OutlinedButton>(copyBtn).style);
+    _expectBtnContrast(tester.widget<OutlinedButton>(waBtn).style);
   }
+}
+
+Future<void> _testReplyWhatsAppLaunchFallback(WidgetTester tester) async {
+  String? copiedText;
+  var failClipboard = false;
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      if (failClipboard) throw PlatformException(code: 'clipboard_denied');
+      copiedText = (call.arguments as Map)['text'] as String?;
+    }
+    return null;
+  });
+  const urlChannel = MethodChannel('plugins.flutter.io/url_launcher');
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(urlChannel, (call) async {
+    if (call.method == 'launch') return false;
+    if (call.method == 'canLaunch') return true;
+    return null;
+  });
+  addTearDown(() {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(urlChannel, null);
+  });
+
+  final base = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
+  await _pumpAskWithModel(
+    tester,
+    model: _FakeModel(reply: '1. القداس الساعة ٧:٠٠ ص'),
+    spy: _SpySeasonsRepo(base),
+  );
+  await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+  await tester.pump();
+  await tester.tap(find.byKey(const Key('askSendButton')));
+  await tester.pumpAndSettle();
+
+  // When WhatsApp fails to launch, reply is copied to clipboard with a fallback snackbar.
+  await tester.tap(find.byKey(const Key('askWhatsAppShareButton_1')));
+  await tester.pumpAndSettle();
+  expect(copiedText, '\u20661.\u2069 القداس الساعة \u20667:00\u2069 ص');
+  expect(find.text('تعذّر فتح واتساب. تم نسخ الإجابة لمشاركتها يدويًا.'), findsOneWidget);
+
+  // When both WhatsApp launch and clipboard fail, selectable manual copy fallback is shown.
+  failClipboard = true;
+  await tester.tap(find.byKey(const Key('askWhatsAppShareButton_1')));
+  await tester.pumpAndSettle();
+  expect(find.text('تعذّر النسخ تلقائيًا. يمكنك تحديد النص ونسخه يدويًا.'), findsOneWidget);
 }
 
 Future<void> _testReplyCopyFallbackAndRetrying(WidgetTester tester) async {

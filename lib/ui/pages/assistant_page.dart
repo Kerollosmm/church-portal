@@ -105,6 +105,10 @@ const Map<String, List<String>> assistantPageStrings = {
     'تعذّر النسخ تلقائيًا. يمكنك تحديد النص ونسخه يدويًا.',
     'Could not copy automatically. You can select and copy the text manually.',
   ],
+  'askWhatsappFallbackCopied': [
+    'تعذّر فتح واتساب. تم نسخ الإجابة لمشاركتها يدويًا.',
+    'Could not open WhatsApp. Reply copied so you can paste it manually.',
+  ],
   'askCopyReplySemantics': ['نسخ الإجابة', 'Copy reply'],
   'askShareWhatsappSemantics': ['مشاركة الإجابة على واتساب', 'Share reply on WhatsApp'],
   'askErrorOffline': ['لا يوجد اتصال بالإنترنت حاليًا. يُرجى التحقق من الاتصال والمحاولة مرة أخرى، أو التواصل معنا.', 'You appear to be offline right now. Check your connection and try again, or contact us.'],
@@ -932,8 +936,13 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
         todayReadingsIso: todayReadingsIso,
       );
       final failureActions = _failureActions(m, index: index, session: session, church: church, features: features);
-      final canShareReply =
-          !m.error && !m.showContactActions && !m.retrying && m.retryQuestion == null && index >= 0 && displayText.trim().isNotEmpty;
+      final canShareReply = m.outcome == AssistantOutcome.answer &&
+          !m.error &&
+          !m.showContactActions &&
+          !m.retrying &&
+          m.retryQuestion == null &&
+          index >= 0 &&
+          displayText.trim().isNotEmpty;
       final actions = failureActions.isNotEmpty
           ? failureActions
           : (canShareReply ? _replyActions(context, index: index, formattedReply: formatted) : const <Widget>[]);
@@ -998,7 +1007,17 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
           Key('askWhatsAppShareButton_$index'),
           style,
           (Icons.chat_rounded, context.tr('shareWhatsapp')),
-          () => openWhatsApp('', text: boundWhatsAppShareText(plainText)),
+          () async {
+            final launched = await openWhatsApp('', text: boundWhatsAppShareText(plainText));
+            if (!launched && context.mounted) {
+              await copyTextWithFeedback(
+                context,
+                text: plainText,
+                copiedMessage: context.tr('askWhatsappFallbackCopied'),
+                copyFailedMessage: context.tr('askCopyFailed'),
+              );
+            }
+          },
         ),
       ),
     ];
