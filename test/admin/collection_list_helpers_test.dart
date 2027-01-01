@@ -1,6 +1,6 @@
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
-import 'package:church_portal/domain/custom_content.dart' show BuiltInSections, PagePlacements;
+import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
@@ -467,6 +467,56 @@ void main() {
         ),
         '/page/direct-link',
       );
+    });
+  });
+
+  group('isCustomSectionPage', () {
+    test('includes section and link placements and excludes nav', () {
+      expect(
+        isCustomSectionPage(const AdminDoc('p-sec', {'placement': PagePlacements.section})),
+        isTrue,
+      );
+      expect(
+        isCustomSectionPage(const AdminDoc('p-link', {'placement': PagePlacements.link})),
+        isTrue,
+      );
+      expect(
+        isCustomSectionPage(const AdminDoc('p-nav', {'placement': PagePlacements.nav})),
+        isFalse,
+      );
+    });
+
+    test('falls back to legacy showInNav when placement is missing or unknown', () {
+      expect(
+        isCustomSectionPage(const AdminDoc('p-legacy-nav', {'showInNav': true})),
+        isFalse,
+      );
+      expect(
+        isCustomSectionPage(const AdminDoc('p-legacy-link', {'showInNav': false})),
+        isTrue,
+      );
+      expect(
+        isCustomSectionPage(const AdminDoc('p-default', {})),
+        isTrue,
+      );
+      expect(
+        isCustomSectionPage(const AdminDoc('p-unknown-nav', {'placement': 'weird', 'showInNav': true})),
+        isFalse,
+      );
+      expect(
+        isCustomSectionPage(const AdminDoc('p-unknown-link', {'placement': 'weird', 'showInNav': false})),
+        isTrue,
+      );
+    });
+  });
+
+  group('trashTypeTagKey', () {
+    test('maps categories, pages, and entries/fallback to their tag keys', () {
+      expect(trashTypeTagKey('categories'), 'trashSectionTag');
+      expect(trashTypeTagKey('pages'), 'pageTag');
+      expect(trashTypeTagKey('entries'), 'trashEntryTag');
+      expect(trashTypeTagKey('alerts'), 'trashEntryTag');
+      expect(trashTypeTagKey(''), 'trashEntryTag');
     });
   });
 }

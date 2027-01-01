@@ -9,7 +9,7 @@
 // they keep their own collections, fields and pages and coexist with these
 // (see ADR-027 in docs/memory-bank/10-decisions-and-history.md).
 
-import 'features.dart' show FeatureSettings, Hideable, Sections;
+import 'features.dart' show FeatureSettings, Hideable, Sections, sectionsForPath;
 import 'media.dart';
 
 String _s(Object? v) => v is String ? v : (v == null ? '' : v.toString());
@@ -274,6 +274,90 @@ String? resolvePublicLink(
   return (pages: pages, categories: categories);
 }
 
+/// Why a non-empty [PageBlock] is hidden on a public custom page.
+enum PageBlockHiddenReason {
+  /// Image block hidden because site-wide images (`Sections.media`) are off.
+  imagesDisabled,
+
+  /// Button/link block whose URL is empty or not a valid public internal route.
+  invalidLink,
+
+  /// Button/link block targeting a section paused by an active seasonal preset
+  /// (e.g. `/church-education` while `PresetOption.hideMeetings` is active).
+  sectionPausedByPreset,
+
+  /// Button/link block targeting a section turned off in site settings.
+  sectionDisabled,
+
+  /// Button/link block targeting a `/page/<slug>` that is missing, hidden, or
+  /// outside its schedule.
+  missingPageTarget,
+
+  /// Button/link block targeting a `/section/<slug>` that is missing, hidden,
+  /// or has no visible content.
+  missingSectionTarget,
+}
+
+/// Returns the reason [block] would be hidden on a public custom page, or
+/// `null` when it is visible.
+///
+/// Mirrors [resolvePublicLink] and serves as the single source of truth for
+/// [isPageBlockVisible] and admin preview diagnostics.
+PageBlockHiddenReason? pageBlockHiddenReason(
+  PageBlock block, {
+  required FeatureSettings features,
+  Iterable<CustomPage>? pages,
+  Iterable<CustomCategory>? categories,
+  Set<String>? pageSlugs,
+  Set<String>? categorySlugs,
+  DateTime? now,
+}) {
+  if (block.type == BlockTypes.image) {
+    return features.showImages ? null : PageBlockHiddenReason.imagesDisabled;
+  }
+  if (block.type != BlockTypes.button && block.type != BlockTypes.link) {
+    return null;
+  }
+  final trimmed = block.url.trim();
+  if (trimmed.isEmpty) return PageBlockHiddenReason.invalidLink;
+  if (!isInternalAppLink(trimmed)) return null;
+
+  final path = canonicalRoute(trimmed);
+  if (path == null) return PageBlockHiddenReason.invalidLink;
+
+  if (!features.routeEnabled(path)) {
+    final targetSections = sectionsForPath(path);
+    final isMeetingsRoute = targetSections != null &&
+        targetSections.length == 1 &&
+        targetSections.first == Sections.meetings;
+    if (isMeetingsRoute &&
+        (features.meetingsHiddenByPreset ||
+            (now != null && features.isMeetingsPausedByPresetAt(now)))) {
+      return PageBlockHiddenReason.sectionPausedByPreset;
+    }
+    return PageBlockHiddenReason.sectionDisabled;
+  }
+
+  final exists = _customTargetExists(
+    path,
+    features: features,
+    pages: pages,
+    categories: categories,
+    pageSlugs: pageSlugs,
+    categorySlugs: categorySlugs,
+  );
+  if (!exists) {
+    if (path.startsWith('/page/')) {
+      return PageBlockHiddenReason.missingPageTarget;
+    }
+    if (path.startsWith('/section/')) {
+      return PageBlockHiddenReason.missingSectionTarget;
+    }
+    return PageBlockHiddenReason.invalidLink;
+  }
+  return null;
+}
+
 /// Whether [block] should be rendered on a public custom page given [features]
 /// and the loaded public [pages] / [categories] (or prebuilt [pageSlugs] /
 /// [categorySlugs] sets for O(1) lookup). Internal button and link targets
@@ -287,19 +371,16 @@ bool isPageBlockVisible(
   Iterable<CustomCategory>? categories,
   Set<String>? pageSlugs,
   Set<String>? categorySlugs,
-}) {
-  if (block.type == BlockTypes.image) return features.showImages;
-  if (block.type != BlockTypes.button && block.type != BlockTypes.link) return true;
-  return resolvePublicLink(
-        block.url,
-        features: features,
-        pages: pages,
-        categories: categories,
-        pageSlugs: pageSlugs,
-        categorySlugs: categorySlugs,
-      ) !=
-      null;
-}
+}) =>
+    pageBlockHiddenReason(
+      block,
+      features: features,
+      pages: pages,
+      categories: categories,
+      pageSlugs: pageSlugs,
+      categorySlugs: categorySlugs,
+    ) ==
+    null;
 
 /// Icons an admin can pick for a category (mapped to Material icons in the UI).
 class CategoryIcons {

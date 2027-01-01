@@ -9,7 +9,7 @@ import '../../core/theme.dart';
 import '../../data/media_repository.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart';
-import '../../domain/features.dart' show FeatureSettings;
+import '../../domain/features.dart' show FeatureSettings, Sections;
 import '../../state/providers.dart';
 import '../pages/custom_page.dart' show PageBlockView;
 import '../widgets/common.dart' show kMaxContentWidth;
@@ -54,6 +54,7 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
   late Locale _previewLocale;
   bool _initializedLocale = false;
+  bool _showHiddenBlocks = false;
 
   @override
   void didChangeDependencies() {
@@ -98,23 +99,32 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
     registerAdminStrings();
     final p = widget.page;
     final previewDir = _previewLocale.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr;
-    final nowUtc = (widget.now?.call() ?? CairoTime.now()).toUtc();
+    final nowInstant = widget.now?.call() ?? CairoTime.now();
+    final nowUtc = nowInstant.toUtc();
     final outsideSchedule = !isWithinSchedule(p.startsAt?.toUtc(), p.endsAt?.toUtc(), nowUtc);
     final isExpired = outsideSchedule && p.endsAt != null && nowUtc.isAfter(p.endsAt!.toUtc());
     final isScheduled = outsideSchedule && !isExpired && p.startsAt != null && nowUtc.isBefore(p.startsAt!.toUtc());
     final nonEmptyBlocks = [for (final b in parseCustomPageBlocks(p)) if (!b.isEmpty) b];
-    final visibleBlocks = [
-      for (final b in nonEmptyBlocks)
-        if (isPageBlockVisible(
-          b,
-          features: widget.features,
-          pageSlugs: widget.pageSlugs,
-          categorySlugs: widget.categorySlugs,
-        ))
-          b,
-    ];
-    final hiddenBlockCount = nonEmptyBlocks.length - visibleBlocks.length;
+    final visibleBlocks = <PageBlock>[];
+    final hiddenBlocks = <({int index, PageBlock block, PageBlockHiddenReason reason})>[];
+    for (var i = 0; i < nonEmptyBlocks.length; i++) {
+      final b = nonEmptyBlocks[i];
+      final reason = pageBlockHiddenReason(
+        b,
+        features: widget.features,
+        pageSlugs: widget.pageSlugs,
+        categorySlugs: widget.categorySlugs,
+        now: nowInstant,
+      );
+      if (reason == null) {
+        visibleBlocks.add(b);
+      } else {
+        hiddenBlocks.add((index: i + 1, block: b, reason: reason));
+      }
+    }
+    final hiddenBlockCount = hiddenBlocks.length;
     final showImages = widget.features.showImages;
+    final customPagesOff = !widget.features.enabled(Sections.customPages);
 
     return ScaffoldMessenger(
       key: _messengerKey,
@@ -171,6 +181,13 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
                     bg: context.pal.alertGround,
                     fg: context.pal.alert,
                   ),
+                if (customPagesOff)
+                  _PreviewStatusPill(
+                    key: const Key('preview-custom-pages-off-badge'),
+                    label: context.tr('previewCustomPagesOffBadge'),
+                    bg: context.pal.alertGround,
+                    fg: context.pal.alert,
+                  ),
                 if (isScheduled)
                   _PreviewStatusPill(
                     key: const Key('preview-scheduled-badge'),
@@ -200,10 +217,73 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
                     }),
                     bg: context.pal.surface,
                     fg: context.pal.goldText,
+                    expanded: _showHiddenBlocks,
+                    onTap: () => setState(() => _showHiddenBlocks = !_showHiddenBlocks),
                   ),
               ],
             ),
           ),
+          if (_showHiddenBlocks && hiddenBlocks.isNotEmpty)
+            Container(
+              key: const Key('preview-hidden-blocks-panel'),
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: context.pal.surface,
+                border: Border(bottom: BorderSide(color: context.pal.hairline)),
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 220),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        context.tr('previewHiddenBlocksPanelTitle'),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: context.pal.goldText,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      for (var i = 0; i < hiddenBlocks.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: context.pal.surfaceAlt,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: context.pal.hairline),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                _hiddenBlockHeading(context, hiddenBlocks[i].index, hiddenBlocks[i].block),
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: context.pal.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _hiddenReasonText(context, hiddenBlocks[i].reason),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: context.pal.muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
           Expanded(
             child: Directionality(
               textDirection: previewDir,
@@ -365,25 +445,85 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
       ),
     );
   }
+  String _hiddenBlockHeading(BuildContext context, int index, PageBlock block) {
+    final typeKey = 'opt_${block.type}';
+    final localizedType = context.tr(typeKey);
+    final typeLabel = localizedType == typeKey ? block.type : localizedType;
+    final label = context.pick(block.textAr.trim(), block.textEn.trim());
+    if (label.isNotEmpty) return '$index. $typeLabel — $label';
+    final url = block.url.trim();
+    if (block.type != BlockTypes.image && url.isNotEmpty) {
+      return '$index. $typeLabel — $url';
+    }
+    return '$index. $typeLabel';
+  }
+
+  String _hiddenReasonText(BuildContext context, PageBlockHiddenReason reason) => switch (reason) {
+        PageBlockHiddenReason.imagesDisabled => context.tr('previewHiddenReasonImagesOff'),
+        PageBlockHiddenReason.sectionPausedByPreset => context.tr('previewHiddenReasonPausedByPreset'),
+        PageBlockHiddenReason.sectionDisabled => context.tr('previewHiddenReasonSectionOff'),
+        PageBlockHiddenReason.missingPageTarget => context.tr('previewHiddenReasonMissingPage'),
+        PageBlockHiddenReason.missingSectionTarget => context.tr('previewHiddenReasonMissingSection'),
+        PageBlockHiddenReason.invalidLink => context.tr('previewHiddenReasonInvalidLink'),
+      };
 }
 
 class _PreviewStatusPill extends StatelessWidget {
   final String label;
   final Color bg;
   final Color fg;
+  final bool? expanded;
+  final VoidCallback? onTap;
 
-  const _PreviewStatusPill({super.key, required this.label, required this.bg, required this.fg});
+  const _PreviewStatusPill({
+    super.key,
+    required this.label,
+    required this.bg,
+    required this.fg,
+    this.expanded,
+    this.onTap,
+  });
 
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: fg.withValues(alpha: 0.45)),
-        ),
-        child: Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: fg)),
-      );
+  Widget build(BuildContext context) {
+    final content = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: fg.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: fg),
+            ),
+          ),
+          if (expanded != null) ...[
+            const SizedBox(width: 4),
+            Icon(
+              expanded! ? Icons.expand_less : Icons.expand_more,
+              size: 16,
+              color: fg,
+            ),
+          ],
+        ],
+      ),
+    );
+    if (onTap == null) return content;
+    return Semantics(
+      button: true,
+      expanded: expanded,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: content,
+      ),
+    );
+  }
 }
 
 class _PendingHeroCover extends StatelessWidget {

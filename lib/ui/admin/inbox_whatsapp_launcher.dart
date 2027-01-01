@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,6 +8,10 @@ import '../../core/launch.dart';
 /// Optional test hook overriding external `wa.me` URL launch from Inbox.
 @visibleForTesting
 Future<bool> Function(String url)? debugLaunchInboxWhatsAppUrl;
+
+/// Optional test override for web-platform popup fallback behavior.
+@visibleForTesting
+bool? debugInboxWhatsAppIsWeb;
 
 /// Callback that displays a fallback SnackBar via the Inbox undo coordinator.
 typedef InboxSnackPresenter = void Function(ScaffoldMessengerState messenger, SnackBar bar);
@@ -42,24 +47,35 @@ Future<bool> _tryCopyReply(InboxWhatsAppLaunchRequest request) async {
   }
 }
 
-/// Opens [request.url] in WhatsApp; if launching fails or throws, copies
-/// [request.replyText] to the clipboard and displays a localized fallback
-/// SnackBar via [request.onShowSnack].
+/// Opens [request.url] in WhatsApp.
+///
+/// On web, `url_launcher_web` opens links with `noopener,noreferrer` and returns
+/// `true` even when the browser blocks the popup, so we also copy
+/// [request.replyText] and show a non-claiming SnackBar. On native platforms, a
+/// `true` launch returns directly, while a failed/throwing launch falls back to
+/// copying [request.replyText] with localized feedback via [request.onShowSnack].
 Future<void> openInboxWhatsAppReply(
   BuildContext context,
   InboxWhatsAppLaunchRequest request,
 ) async {
   final messenger = ScaffoldMessenger.of(context);
-  final copiedMsg = context.tr('waLaunchBlockedCopied');
-  final failedMsg = context.tr('waReplyLaunchCopyFailed');
+  final blockedCopiedMsg = context.tr('waLaunchBlockedCopied');
+  final blockedFailedMsg = context.tr('waReplyLaunchCopyFailed');
+  final webCopiedMsg = context.tr('waReplyWebCopied');
+  final webFailedMsg = context.tr('waReplyWebCopyFailed');
+  final isWeb = debugInboxWhatsAppIsWeb ?? kIsWeb;
   final launched = await _tryLaunchWhatsApp(request);
-  if (launched || !context.mounted) return;
+  if (!context.mounted) return;
+  if (launched && !isWeb) return;
   final copied = await _tryCopyReply(request);
   if (!context.mounted) return;
+  final message = launched
+      ? (copied ? webCopiedMsg : webFailedMsg)
+      : (copied ? blockedCopiedMsg : blockedFailedMsg);
   request.onShowSnack(
     messenger,
     SnackBar(
-      content: Text(copied ? copiedMsg : failedMsg),
+      content: Text(message),
       duration: const Duration(seconds: 4),
     ),
   );

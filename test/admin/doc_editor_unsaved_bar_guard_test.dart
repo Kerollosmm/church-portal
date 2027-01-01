@@ -40,6 +40,14 @@ void main() {
       'UnsavedBar renders with zero overflow at 320 px and 200% scale across all three copy states in AR and EN',
       _testUnsavedBarAllCopyStatesNarrowReflow,
     );
+    testWidgets(
+      'partial first-save failure on pushed prefilled form keeps Save/Cancel bar visible, guards exit, and retries blocks',
+      _testPartialFirstSavePushedForm,
+    );
+    testWidgets(
+      'partial first-save failure on embedded prefilled form keeps Save/Cancel bar visible until blocks retry succeeds',
+      _testPartialFirstSaveEmbeddedForm,
+    );
   });
 }
 
@@ -279,4 +287,124 @@ Future<void> _testUnsavedBarAllCopyStatesNarrowReflow(WidgetTester tester) async
       expect(find.text(label), findsOneWidget);
     }
   }
+}
+
+List<FieldDef> _partialSaveFields() => [
+      FieldDef('title', 'العنوان', 'Title', FieldType.text),
+      FieldDef(
+        'blocks',
+        'الفقرات',
+        'Blocks',
+        FieldType.objectList,
+        subFields: [FieldDef('label', 'الاسم', 'Label', FieldType.text)],
+      ),
+    ];
+
+Future<void> _testPartialFirstSavePushedForm(WidgetTester tester) async {
+  var failBlocks = true;
+  final committedChunks = <Map<String, dynamic>>[];
+  await _pushEditor(
+    tester,
+    locale: const Locale('en'),
+    buildEditor: () => DocEditor(
+      title: 'Copy of Page',
+      fields: _partialSaveFields(),
+      popOnSave: true,
+      newDefaults: const {
+        'title': 'Copy of Page',
+        'blocks': [
+          {'label': 'Block 1'},
+        ],
+      },
+      onSave: (_) async {},
+      onSaveWithId: (chunk) async {
+        if (failBlocks && chunk.containsKey('blocks')) {
+          throw StateError('blocks chunk failed');
+        }
+        committedChunks.add(Map<String, dynamic>.from(chunk));
+        return 'new-doc-1';
+      },
+    ),
+  );
+
+  expect(find.byKey(const ValueKey('unsaved-bar')), findsOneWidget);
+  expect(find.text(adminStrings['unsavedDraftBarText']![1]), findsOneWidget);
+
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+  await tester.pumpAndSettle();
+
+  expect(committedChunks, hasLength(1));
+  expect(committedChunks.single.containsKey('blocks'), isFalse);
+  final pushedState = tester.state<DocEditorState>(find.byType(DocEditor));
+  expect(pushedState.dirty, isFalse);
+  expect(pushedState.hasUnsavedWork, isTrue);
+  expect(pushedState.showBottomBar, isTrue);
+  expect(find.byKey(const ValueKey('unsaved-bar-save')), findsOneWidget);
+  expect(find.byKey(const ValueKey('unsaved-bar-cancel')), findsOneWidget);
+  expect(find.text(adminStrings['unsavedDraftBarText']![1]), findsOneWidget);
+
+  tester.state<NavigatorState>(find.byType(Navigator)).maybePop();
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('discard-keep')), findsOneWidget);
+  await tester.tap(find.byKey(const ValueKey('discard-keep')));
+  await tester.pumpAndSettle();
+
+  failBlocks = false;
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+  await tester.pumpAndSettle();
+
+  expect(committedChunks, hasLength(2));
+  expect(committedChunks.last['blocks'], [
+    {'label': 'Block 1'},
+  ]);
+  expect(find.byType(DocEditor), findsNothing);
+}
+
+Future<void> _testPartialFirstSaveEmbeddedForm(WidgetTester tester) async {
+  var failBlocks = true;
+  final embeddedChunks = <Map<String, dynamic>>[];
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      title: 'Embedded Draft',
+      fields: _partialSaveFields(),
+      popOnSave: false,
+      newDefaults: const {
+        'title': 'Embedded Draft',
+        'blocks': [
+          {'label': 'Block A'},
+        ],
+      },
+      onSave: (chunk) async {
+        if (failBlocks && chunk.containsKey('blocks')) {
+          throw StateError('embedded blocks failed');
+        }
+        embeddedChunks.add(Map<String, dynamic>.from(chunk));
+      },
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+  await tester.pumpAndSettle();
+
+  final embeddedState = tester.state<DocEditorState>(find.byType(DocEditor));
+  expect(embeddedChunks, hasLength(1));
+  expect(embeddedState.hasUnsavedWork, isTrue);
+  expect(embeddedState.showBottomBar, isTrue);
+  expect(find.byKey(const ValueKey('unsaved-bar')), findsOneWidget);
+  expect(find.byKey(const ValueKey('unsaved-bar-save')), findsOneWidget);
+  expect(find.byKey(const ValueKey('unsaved-bar-cancel')), findsOneWidget);
+
+  failBlocks = false;
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+  await tester.pumpAndSettle();
+
+  expect(embeddedChunks, hasLength(2));
+  expect(embeddedChunks.last['blocks'], [
+    {'label': 'Block A'},
+  ]);
+  expect(embeddedState.hasUnsavedWork, isFalse);
+  expect(embeddedState.showBottomBar, isFalse);
+  expect(find.byKey(const ValueKey('unsaved-bar')), findsNothing);
 }
