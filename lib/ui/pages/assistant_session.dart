@@ -474,6 +474,11 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
   }
 
   Future<void> _ensurePrecheckReady() async {
+    if (!ref.read(assistantSettingsProvider).hasValue) {
+      try {
+        await ref.read(assistantSettingsProvider.future).timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
     if (ref.read(assistantClientGroundingProvider) && !ref.read(seasonsProvider).hasValue) {
       try {
         await ref.read(seasonsProvider.future).timeout(const Duration(seconds: 5));
@@ -698,6 +703,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
             '',
             localizedText: _blockedMessage(blocked, s, contactEnabled: contactEnabled),
             error: true,
+            retryQuestion: isRetry && blocked == AssistantOutcome.rateLimitedMinute ? q : null,
             outcome: blocked,
           ),
           cairoDay: cairoDayKey(now),
