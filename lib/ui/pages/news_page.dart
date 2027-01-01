@@ -327,16 +327,17 @@ class _NewsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
-    final title = context.pick(alert.titleAr, alert.titleEn);
-    final body = isolatePhoneNumbersInText(context.pick(alert.bodyAr, alert.bodyEn), isRtl: context.isAr);
+    final rawTitle = context.pick(alert.titleAr, alert.titleEn);
+    final rawBody = context.pick(alert.bodyAr, alert.bodyEn);
+    final title = isolateWesternNumeralsInText(rawTitle, isRtl: context.isAr);
+    final body = isolateWesternNumeralsInText(rawBody, isRtl: context.isAr);
     final date = alert.updatedAt ?? alert.startsAt ?? alert.endsAt;
     final (badgeText, badgeColor, badgeTone) = _statusBadge(context);
     final isPast = status == NewsItemStatus.past;
     final link = resolvedLink;
-    final rawBody = context.pick(alert.bodyAr, alert.bodyEn);
     final sharePath = link != null && isInternalAppLink(link) ? link : '/news';
     String newsShareText() => formatNewsShareText(
-          title: title,
+          title: rawTitle,
           body: rawBody,
           parishName: parishName,
           path: sharePath,
@@ -379,14 +380,14 @@ class _NewsCard extends StatelessWidget {
                           PosterStatusBadge(label: badgeText, tone: badgeTone),
                           if (date != null)
                             Text(
-                              formatDate(date, arabic: context.isAr),
+                              isolateWesternNumeralsInText(formatDate(date, arabic: context.isAr), isRtl: context.isAr),
                               style: TextStyle(fontSize: 12, color: pal.muted),
                             ),
                         ]),
                       ),
                       WhatsAppShareAction.icon(
                         key: ValueKey('newsWhatsappShare-${alert.id}'),
-                        title: title,
+                        title: rawTitle,
                         path: sharePath,
                         parishName: parishName,
                         textBuilder: newsShareText,

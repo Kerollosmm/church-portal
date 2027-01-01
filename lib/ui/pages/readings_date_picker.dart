@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme.dart';
+import '../../domain/bidi.dart' show formatWesternBidi, isolateWesternNumeralsInText;
 import '../../domain/coptic_calendar.dart';
 import '../../domain/time_format.dart' show formatDate, fullMonthNamesEn, monthNamesAr;
 import 'readings_widgets.dart' show buildReadingsTheme;
@@ -86,7 +87,7 @@ class _ReadingsDatePickerDialogState extends State<ReadingsDatePickerDialog> {
         ),
         constraints: const BoxConstraints(minWidth: 48, minHeight: 48), onPressed: year > minY ? () => onYear(year - 1) : null,
       ),
-      Text('${_num(year)}$suffix', key: const Key('datePickerYearLabel'), style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pal.ink)),
+      Text('${widget.isAr ? formatWesternBidi(_num(year)) : _num(year)}$suffix', key: const Key('datePickerYearLabel'), style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pal.ink)),
       IconButton(
         key: const Key('datePickerNextYear'), tooltip: widget.isAr ? 'السنة التالية' : 'Next year',
         icon: Icon(
@@ -192,8 +193,13 @@ class _ReadingsDatePickerDialogState extends State<ReadingsDatePickerDialog> {
           Container(
             key: const Key('datePickerPreview'), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(color: pal.surface, borderRadius: BorderRadius.circular(10), border: Border.all(color: pal.controlBorder)),
-            child: Text('${_coptic.format(arabic: isAr)}  •  ${formatDate(_selected, arabic: isAr)}',
-                textAlign: TextAlign.center, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: pal.ink, height: 1.45)),
+            child: Text(
+                isolateWesternNumeralsInText(
+                  '${_coptic.format(arabic: isAr)}  •  ${formatDate(_selected, arabic: isAr)}',
+                  isRtl: isAr,
+                ),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: pal.ink, height: 1.45)),
           ),
           const SizedBox(height: 12),
           Row(mainAxisAlignment: MainAxisAlignment.end, children: [

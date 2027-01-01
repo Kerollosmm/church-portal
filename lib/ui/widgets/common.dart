@@ -1214,11 +1214,12 @@ class _FooterState extends ConsumerState<Footer> {
                           style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4)),
                           icon: Icon(Icons.call, size: 18, color: primary),
                           label: Text(
-                            p.number.trim(),
+                            normalizeDigits(p.number.trim()),
                             // Digits read left-to-right in Arabic too.
                             textDirection: TextDirection.ltr,
                             semanticsLabel:
-                                '${context.tr('call')} ${context.pick(p.labelAr, p.labelEn)} ${p.number.trim()}'.trim(),
+                                '${context.tr('call')} ${context.pick(p.labelAr, p.labelEn)} ${normalizeDigits(p.number.trim())}'
+                                    .trim(),
                             style: TextStyle(
                               color: context.pal.ink,
                               fontWeight: FontWeight.w700,
