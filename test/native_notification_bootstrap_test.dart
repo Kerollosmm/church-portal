@@ -46,6 +46,30 @@ class _FakeAndroidPlugin implements AndroidFlutterLocalNotificationsPlugin {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _FakeIosPlugin implements IOSFlutterLocalNotificationsPlugin {
+  NotificationsEnabledOptions? permissions;
+  Object? checkError;
+
+  @override
+  Future<NotificationsEnabledOptions?> checkPermissions() async {
+    if (checkError != null) throw checkError!;
+    return permissions;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+NotificationsEnabledOptions _iosPermissions(bool enabled) => NotificationsEnabledOptions(
+      isEnabled: enabled,
+      isSoundEnabled: enabled,
+      isAlertEnabled: enabled,
+      isBadgeEnabled: enabled,
+      isProvisionalEnabled: false,
+      isCriticalEnabled: false,
+      isProvidesAppNotificationSettingsEnabled: false,
+    );
+
 class _FakeFlnPlugin implements FlutterLocalNotificationsPlugin {
   Object? initError;
   bool hangInit = false;
@@ -54,6 +78,7 @@ class _FakeFlnPlugin implements FlutterLocalNotificationsPlugin {
   Completer<NotificationAppLaunchDetails?>? launchCompleter;
   NotificationAppLaunchDetails? launchDetails;
   _FakeAndroidPlugin? androidPlugin;
+  _FakeIosPlugin? iosPlugin;
   void Function(NotificationResponse)? lastResponseCallback;
 
   @override
@@ -72,6 +97,9 @@ class _FakeFlnPlugin implements FlutterLocalNotificationsPlugin {
   T? resolvePlatformSpecificImplementation<T extends FlutterLocalNotificationsPlatform>() {
     if (T == AndroidFlutterLocalNotificationsPlugin && androidPlugin != null) {
       return androidPlugin as T;
+    }
+    if (T == IOSFlutterLocalNotificationsPlugin && iosPlugin != null) {
+      return iosPlugin as T;
     }
     return null;
   }
@@ -630,10 +658,69 @@ void _registerMainBootstrapTests() {
   });
 }
 
+_FakeIosPlugin _mountGrantedIosProbe() {
+  final ios = _FakeIosPlugin()..permissions = _iosPermissions(true);
+  final plugin = _FakeFlnPlugin()..iosPlugin = ios;
+  push_env_io.debugLocalNotifierFactory = () => LocalNotifierImpl(plugin: plugin);
+  return ios;
+}
+
+void _registerIosPermissionProbeTests() {
+  group('push_env_io iOS permission probe resilience', () {
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+      push_env_io.resetPushEnvForTest();
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    });
+
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      push_env_io.resetPushEnvForTest();
+    });
+
+    test('preserves cached granted permission when iOS checkPermissions throws', () async {
+      final captured = _installCaptureSink();
+      final ios = _mountGrantedIosProbe();
+      expect(await push_env_io.refreshPermission(), 'granted');
+
+      ios.checkError = PlatformException(code: 'probe_failed', message: 'boom');
+      final afterError = await push_env_io.refreshPermission();
+
+      expect([afterError, push_env_io.getPermission()], ['granted', 'granted']);
+      expect(captured.any((c) => c.tags['source'] == 'push_env_local_permission'), isTrue);
+    });
+
+    test('preserves cached granted permission when iOS checkPermissions returns null', () async {
+      final captured = _installCaptureSink();
+      final ios = _mountGrantedIosProbe();
+      expect(await push_env_io.refreshPermission(), 'granted');
+
+      ios.permissions = null;
+      final afterNull = await push_env_io.refreshPermission();
+
+      expect([afterNull, push_env_io.getPermission()], ['granted', 'granted']);
+      expect(captured.any((c) => c.tags['source'] == 'push_env_local_permission'), isTrue);
+    });
+
+    test('replaces cached granted permission on explicit iOS denial', () async {
+      final captured = _installCaptureSink();
+      final ios = _mountGrantedIosProbe();
+      expect(await push_env_io.refreshPermission(), 'granted');
+
+      ios.permissions = _iosPermissions(false);
+      final afterDenial = await push_env_io.refreshPermission();
+
+      expect([afterDenial, push_env_io.getPermission()], ['default', 'default']);
+      expect(captured, isEmpty);
+    });
+  });
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   _registerLocalNotifierTests();
   _registerPushEnvTests();
+  _registerIosPermissionProbeTests();
   _registerPushMessagingTests();
   _registerWorkmanagerTests();
   _registerMainBootstrapTests();

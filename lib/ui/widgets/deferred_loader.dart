@@ -118,8 +118,9 @@ class _DeferredLoaderState extends State<DeferredLoader> {
         return;
       }
       if (isStaleDeferredChunkError(err)) {
+        final failed = Future<void>.error(err)..ignore();
         setState(() {
-          _future = Future<void>.error(err);
+          _future = failed;
         });
         return;
       }
