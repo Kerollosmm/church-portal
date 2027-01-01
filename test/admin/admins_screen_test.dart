@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/domain/bidi.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/ui/admin/admin_access.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
@@ -254,5 +255,104 @@ void main() {
       );
       expect(repo.removedUids, isEmpty);
     });
+
+    testWidgets(
+      'AdminsScreen and AddAdminDialog show plain-language servant copy guidance without Firebase Console or UID jargon',
+      _testJargonFreeOwnerHelpCopy,
+    );
+
+    testWidgets(
+      'AddAdminDialog strips BiDi isolation marks from manually copied account codes before validation and submit',
+      _testAddAdminStripsBidiMarks,
+    );
   });
+}
+
+Future<void> _testJargonFreeOwnerHelpCopy(WidgetTester tester) async {
+  for (final isAr in [true, false]) {
+    final repo = _GuardedAdminTestBackend([
+      AdminDoc('owner-self', {'email': 'self@church.org', 'role': 'owner', 'active': true}),
+    ]);
+    addTearDown(repo.dispose);
+
+    await tester.pumpWidget(adminTestApp(
+      AdminsScreen(repo: repo, selfUid: 'owner-self'),
+      locale: Locale(isAr ? 'ar' : 'en'),
+    ));
+    await tester.pumpAndSettle();
+
+    final helpCopy = isAr ? adminStrings['adminsHelp']![0] : adminStrings['adminsHelp']![1];
+    final uidHelp = isAr ? adminStrings['uidHelp']![0] : adminStrings['uidHelp']![1];
+    final copyPhrase = isAr ? 'نسخ كود حسابي' : 'Copy my account code';
+    final prereqPhrase = isAr ? 'المسؤول التقني' : 'technical administrator';
+
+    expect(
+      {
+        'helpRendered': find.text(helpCopy).evaluate().length,
+        'mentionsCopy': helpCopy.contains(copyPhrase) && uidHelp.contains(copyPhrase),
+        'mentionsAccountCreationPrereq': helpCopy.contains(prereqPhrase) && uidHelp.contains(prereqPhrase),
+        'noJargon': !RegExp(r'Firebase|الـUID|\bUID\b', caseSensitive: false).hasMatch('$helpCopy $uidHelp'),
+        'keepsRoleAndSelfLimits': isAr
+            ? helpCopy.contains('المحرر') && helpCopy.contains('المالك') && helpCopy.contains('حذف نفسك')
+            : helpCopy.contains('Editors') && helpCopy.contains('owners') && helpCopy.contains('your own access'),
+      },
+      {
+        'helpRendered': 1,
+        'mentionsCopy': true,
+        'mentionsAccountCreationPrereq': true,
+        'noJargon': true,
+        'keepsRoleAndSelfLimits': true,
+      },
+    );
+
+    await tester.tap(find.byKey(const ValueKey('admin-add-admin')));
+    await tester.pumpAndSettle();
+    expect(find.text(uidHelp), findsOneWidget);
+
+    await tester.tap(find.text(isAr ? 'إلغاء' : 'Cancel'));
+    await tester.pumpAndSettle();
+  }
+}
+
+Future<void> _testAddAdminStripsBidiMarks(WidgetTester tester) async {
+  final repo = _GuardedAdminTestBackend([
+    AdminDoc('owner-self', {'email': 'self@church.org', 'role': 'owner', 'active': true}),
+  ]);
+  addTearDown(repo.dispose);
+
+  await tester.pumpWidget(adminTestApp(
+    AdminsScreen(repo: repo, selfUid: 'owner-self'),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const ValueKey('admin-add-admin')));
+  await tester.pumpAndSettle();
+
+  final fields = find.descendant(
+    of: find.byType(AlertDialog),
+    matching: find.byType(TextFormField),
+  );
+
+  // Pasting own isolated UID still trips the self-UID guard.
+  await tester.enterText(fields.at(0), ltrIsolate('owner-self'));
+  await tester.enterText(fields.at(1), 'servant@church.org');
+  await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+  await tester.pumpAndSettle();
+  expect(
+    {
+      'selfError': find.text('You cannot add your own account ID.').evaluate().length,
+      'callsAfterSelf': repo.setAdminCalls.length,
+    },
+    {'selfError': 1, 'callsAfterSelf': 0},
+  );
+
+  // Pasting a manually copied isolated UID strips U+2066/U+2069 and submits clean UID.
+  await tester.enterText(fields.at(0), '  ${ltrIsolate('servant-uid-42')}  ');
+  await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+  await tester.pumpAndSettle();
+  expect(
+    repo.setAdminCalls.map((c) => (c.uid, c.email, c.role)).toList(),
+    [('servant-uid-42', 'servant@church.org', 'editor')],
+  );
 }

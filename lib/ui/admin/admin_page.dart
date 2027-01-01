@@ -13,7 +13,6 @@ import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../data/auth_loader.dart';
 import '../../data/error_reporting.dart';
-import '../../domain/cairo_time.dart';
 import '../../domain/error_privacy.dart' show stableErrorType;
 import '../../state/providers.dart';
 import '../widgets/coptic_cross.dart';
@@ -21,6 +20,7 @@ import '../widgets/deferred_date_localizations.dart';
 import '../widgets/offline_banner.dart';
 import '../widgets/poster_system.dart';
 import 'admin_access.dart';
+import 'admin_access_denied_card.dart';
 import 'admin_action_guard.dart';
 import 'admin_auth_errors.dart';
 import 'admin_draft_store.dart';
@@ -974,43 +974,12 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
         _wasAllowed = false;
         _schedulePopAboveAdmin();
       }
-      final (IconData icon, String message) = switch (access.status) {
-        AdminAccountStatus.stopped => (Icons.pause_circle_outline, context.tr('adminStoppedAccount')),
-        AdminAccountStatus.expired => (
-            Icons.event_busy_outlined,
-            access.expiresAt == null
-                ? context.tr('adminExpiredAccount')
-                : '${context.tr('adminExpiredAccount')} (${fmtDate(CairoTime.fromInstant(access.expiresAt!))})'
-          ),
-        _ => (Icons.lock_outline, context.tr('notAdmin')),
-      };
       return _AdminFrame(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: PosterSurfaceCard(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(icon, size: 48, color: context.pal.alert),
-                    const SizedBox(height: 10),
-                    Text(message, textAlign: TextAlign.center),
-                    const SizedBox(height: 4),
-                    Text(widget.email, style: TextStyle(color: context.pal.muted)),
-                    const SizedBox(height: 14),
-                    OutlinedButton(
-                      style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-                      onPressed: widget.onSignOut,
-                      child: Text(context.tr('signOut')),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+        child: AdminAccessDeniedCard(
+          access: access,
+          uid: widget.uid,
+          email: widget.email,
+          onSignOut: widget.onSignOut,
         ),
       );
     }
