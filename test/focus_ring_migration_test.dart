@@ -25,25 +25,21 @@ import 'package:material_ui/material_ui.dart';
 
 late SeedData _seed;
 
+Finder _foregroundRing(Finder root) => find.descendant(
+      of: root,
+      matching: find.byWidgetPredicate(
+        (w) => w is DecoratedBox && w.position == DecorationPosition.foreground,
+      ),
+    );
+
 BoxDecoration _ringDecoration(WidgetTester tester, Finder root) {
-  final ring = find.descendant(
-    of: root,
-    matching: find.byWidgetPredicate(
-      (w) => w is DecoratedBox && w.position == DecorationPosition.foreground,
-    ),
-  );
+  final ring = _foregroundRing(root);
   expect(ring, findsOneWidget);
   return tester.widget<DecoratedBox>(ring).decoration as BoxDecoration;
 }
 
 Future<void> _focusControl(WidgetTester tester, Finder target) async {
-  final inner = find.descendant(
-    of: target,
-    matching: find.byWidgetPredicate(
-      (w) => w is DecoratedBox && w.position == DecorationPosition.foreground,
-    ),
-  );
-  Focus.of(tester.element(inner)).requestFocus();
+  Focus.of(tester.element(_foregroundRing(target))).requestFocus();
   await tester.pump();
   await tester.pump();
 }
@@ -71,7 +67,6 @@ Future<void> _pumpShell(
   WidgetTester tester, {
   Size size = const Size(1366, 900),
   double textScale = 1.0,
-  FeatureSettings features = FeatureSettings.defaults,
   TodaySettings today = const TodaySettings(),
 }) async {
   tester.view.physicalSize = size;
@@ -96,7 +91,7 @@ Future<void> _pumpShell(
     ProviderScope(
       overrides: [
         repositoryProvider.overrideWithValue(SeedRepository(_seed)),
-        featuresProvider.overrideWithValue(features),
+        featuresProvider.overrideWithValue(FeatureSettings.defaults),
         featuresReadyProvider.overrideWithValue(true),
         todaySettingsProvider.overrideWithValue(today),
         nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 8, 9 * 60))),
@@ -117,13 +112,7 @@ Future<void> _pumpShell(
   await tester.pumpAndSettle();
 }
 
-void main() {
-  setUpAll(() {
-    CairoTime.ensureInitialized();
-    final raw = jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
-    _seed = SeedData(raw);
-  });
-
+void _testGlobalChrome() {
   group('Global chrome FocusRingInkWell migration', () {
     testWidgets('AppShell appBarHomeLink paints 2.5px primary ring only when focused', (tester) async {
       await _pumpShell(tester);
@@ -174,7 +163,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+}
 
+void _testDetailTapArea() {
   group('DetailTapArea FocusRingInkWell migration', () {
     testWidgets('tappable DetailTapArea paints 2.5px kPosterRadius ring on focus', (tester) async {
       await tester.pumpWidget(_wrapRtl(
@@ -220,8 +211,10 @@ void main() {
       expect(_ringDecoration(tester, find.byType(DetailTapArea)).border, isNull);
     });
   });
+}
 
-  group('Shared content, media, and map FocusRingInkWell migration', () {
+void _testItemDetailAndMarkdown() {
+  group('Shared content and link FocusRingInkWell migration', () {
     testWidgets('_RelatedLink on ItemDetailPage paints 2.5px ring on focus', (tester) async {
       tester.view.physicalSize = const Size(800, 2800);
       tester.view.devicePixelRatio = 1.0;
@@ -271,7 +264,11 @@ void main() {
       _expectRingPainted(dec, primary);
       expect(dec.borderRadius, BorderRadius.circular(999));
     });
+  });
+}
 
+void _testMediaAndMap() {
+  group('Shared media and map FocusRingInkWell migration', () {
     testWidgets('EnlargeableImage paints 2.5px rounded-rect and circular focus rings', (tester) async {
       const img = MediaImage.url('https://example.com/photo.jpg');
       await tester.pumpWidget(_wrapRtl(
@@ -331,4 +328,17 @@ void main() {
       expect(dec.borderRadius, const BorderRadius.vertical(top: Radius.circular(kPosterRadius)));
     });
   });
+}
+
+void main() {
+  setUpAll(() {
+    CairoTime.ensureInitialized();
+    final raw = jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
+    _seed = SeedData(raw);
+  });
+
+  _testGlobalChrome();
+  _testDetailTapArea();
+  _testItemDetailAndMarkdown();
+  _testMediaAndMap();
 }
