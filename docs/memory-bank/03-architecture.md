@@ -107,7 +107,7 @@ lib/
                             locale_storage*.dart (LanguageStore: localStorage on web, SharedPreferences on IO, ADR-058)
   ui/pages/                 one file per public route; item_detail_page.dart (ItemDetailPage) serves the 7 detail
                             routes; readings_page.dart (/readings/<date>); notification_health_page.dart (/notifications/battery)
-  ui/widgets/               item_image (ItemImage, MediaImageView, showImageViewer), app_shell, app_shell_nav, cards (LiturgyCard, NextMassCard, AlertBanner, DirectoryCard,
+  ui/widgets/               item_image (ItemImage, MediaImageView, showImageViewer), app_shell, app_shell_nav, alert_banner (AlertBanner, watchCustomLinkSlugs), cards (LiturgyCard, NextMassCard, DirectoryCard,
                             ActionChipButton, cardDetailPath, DetailTapArea, DetailsLink, CardImageLead), common
                             (PageBody, PageHeader, CustomizablePageHeader, PageIntro, SectionTitle, ResponsiveGrid,
                             Skeleton*, EmptyState, ErrorState, AsyncSection, PendingConfirmationNote,

@@ -1,9 +1,12 @@
 # widgets
 
 ## Overview
-The `widgets` package provides the shared presentation layer, design system components, visual effects, and platform adapters for the Church Portal. It implements responsive page scaffolding (`app_shell.dart`, `app_shell_nav.dart`, `common.dart`), church branding and seals (`coptic_cross.dart`), liturgical cards and schedule displays (`cards.dart`, `today_widgets.dart`), stylized media presentation (`styled_image.dart`, `item_image.dart`), deferred-loaded installation guides and reminder sheets (`apk_install_guide.dart`, `reminder_sheet.dart`), and platform-isolated ambient graphics (`hero_ambient.dart`, `hero_video.dart`, `map_embed.dart`).
+The `widgets` package provides the shared presentation layer, design system components, visual effects, and platform adapters for the Church Portal. It implements responsive page scaffolding (`app_shell.dart`, `app_shell_nav.dart`, `common.dart`), church branding and seals (`coptic_cross.dart`), liturgical cards, urgent alerts, and schedule displays (`cards.dart`, `alert_banner.dart`, `today_widgets.dart`), stylized media presentation (`styled_image.dart`, `item_image.dart`), deferred-loaded installation guides and reminder sheets (`apk_install_guide.dart`, `reminder_sheet.dart`), and platform-isolated ambient graphics (`hero_ambient.dart`, `hero_video.dart`, `map_embed.dart`).
 
 ## Interface
+- `alert_banner.dart`:
+  - `AlertBanner`: Dismissible announcement banner for urgent church alerts.
+  - `watchCustomLinkSlugs`: Conditionally watches public custom-page and category slugs for banner and teaser links.
 - `apk_install_guide.dart`:
   - `installGuideStrings`: Localized string registry for deferred install guide bottom sheets.
   - `showApkInstallGuide(BuildContext context, {double? apkSizeMb})`: Displays interactive 5-step Android APK sideload modal.
