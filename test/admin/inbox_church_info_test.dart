@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/inbox_whatsapp_reply.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
@@ -11,6 +12,7 @@ import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/contact_admin.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
+import 'package:church_portal/ui/admin/inbox_whatsapp_launcher.dart';
 import 'package:church_portal/ui/admin/notifications_admin.dart';
 import 'package:church_portal/ui/admin/pending_delete.dart';
 import 'package:church_portal/ui/admin/unsaved_guard.dart';
@@ -150,20 +152,27 @@ void main() {
   group('Inbox WhatsApp pre-filled reply & launch fallback', () {
     test('buildInboxWhatsAppReplyText differentiates condolence, wedding/hall booking, general inquiry, and anonymous/sparse messages', () {
       final general = buildInboxWhatsAppReplyText(
-        senderName: 'بيشوي',
-        categoryLabel: 'استفسار عام',
+        const InboxWhatsAppReplyInput(
+          senderName: 'بيشوي',
+          categoryLabel: 'استفسار عام',
+        ),
       );
       expect(general, contains('سلام ونعمة يا بيشوي'));
       expect(general, contains('استفسار عام'));
       expect(general, isNot(contains('حجز')));
 
       final wedding = buildInboxWhatsAppReplyText(
-        senderName: 'مينا',
-        isBooking: true,
-        bookingType: 'wedding',
-        subtypeLabel: 'فرح',
-        date: '٢٠ يونيو ٢٠٢٦',
-        timeLabel: '٧:٠٠ م',
+        const InboxWhatsAppReplyInput(
+          senderName: 'مينا',
+          booking: InboxBookingReplyDetails(
+            type: 'wedding',
+            subtypeLabel: 'فرح',
+            schedule: InboxReplySchedule(
+              date: '٢٠ يونيو ٢٠٢٦',
+              timeLabel: '٧:٠٠ م',
+            ),
+          ),
+        ),
       );
       expect(wedding, contains('سلام ونعمة يا مينا'));
       expect(wedding, contains('حجز القاعة'));
@@ -172,13 +181,18 @@ void main() {
       expect(wedding, contains('٧:٠٠ م'));
 
       final condolence = buildInboxWhatsAppReplyText(
-        senderName: 'مارينا',
-        isBooking: true,
-        bookingType: 'condolence',
-        subtypeLabel: 'عزاء',
-        date: '١٥ مايو ٢٠٢٦',
-        timeLabel: '٦:٠٠ م',
-        deceasedName: 'عماد جرجس',
+        const InboxWhatsAppReplyInput(
+          senderName: 'مارينا',
+          booking: InboxBookingReplyDetails(
+            type: 'condolence',
+            subtypeLabel: 'عزاء',
+            deceasedName: 'عماد جرجس',
+            schedule: InboxReplySchedule(
+              date: '١٥ مايو ٢٠٢٦',
+              timeLabel: '٦:٠٠ م',
+            ),
+          ),
+        ),
       );
       expect(condolence, contains('خالص العزاء لكم يا مارينا'));
       expect(condolence, contains('الرب يعزّيكم'));
@@ -188,27 +202,34 @@ void main() {
       expect(condolence, contains('٦:٠٠ م'));
 
       final condolenceByDeceasedOnly = buildInboxWhatsAppReplyText(
-        isBooking: true,
-        deceasedName: 'نبيل فؤاد',
+        const InboxWhatsAppReplyInput(
+          booking: InboxBookingReplyDetails(
+            deceasedName: 'نبيل فؤاد',
+          ),
+        ),
       );
       expect(condolenceByDeceasedOnly, contains('خالص العزاء لكم، الرب يعزّيكم'));
       expect(condolenceByDeceasedOnly, contains('نبيل فؤاد'));
 
       final anonymous = buildInboxWhatsAppReplyText(
-        senderName: 'اسم مخفي',
-        anonymous: true,
+        const InboxWhatsAppReplyInput(
+          senderName: 'اسم مخفي',
+          anonymous: true,
+        ),
       );
       expect(anonymous, 'سلام ونعمة،\nبخصوص رسالتكم عبر موقع الكنيسة،');
       expect(anonymous, isNot(contains('اسم مخفي')));
       expect(anonymous, isNot(contains('بدون اسم')));
 
       final sparseBooking = buildInboxWhatsAppReplyText(
-        senderName: '   ',
-        isBooking: true,
-        bookingType: 'deleted_sub',
-        subtypeLabel: '',
-        date: '',
-        timeLabel: '',
+        const InboxWhatsAppReplyInput(
+          senderName: '   ',
+          booking: InboxBookingReplyDetails(
+            type: 'deleted_sub',
+            subtypeLabel: '',
+            schedule: InboxReplySchedule(date: '', timeLabel: ''),
+          ),
+        ),
       );
       expect(sparseBooking, 'سلام ونعمة،\nبخصوص طلب حجز القاعة.');
       expect(sparseBooking, isNot(contains('()')));
