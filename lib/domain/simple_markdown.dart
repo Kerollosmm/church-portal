@@ -249,6 +249,9 @@ bool startsRtl(String s) {
 
 /// Matches any Arabic script character (used to detect Arabic replies regardless of leading Latin/digits).
 final arabicScriptRe = RegExp(r'[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]');
+
+/// True when [s] should render RTL (starts with an RTL character or contains Arabic script).
+bool prefersRtlDirection(String s) => startsRtl(s) || arabicScriptRe.hasMatch(s);
 final _mdLinkRe = RegExp(r'\[([^\[\]]+)\]\(([^()\r\n]+)\)');
 final _bareUrlRe = RegExp(
   r'(?<![A-Za-z0-9_+.-]:)(?<![A-Za-z0-9]_*)(https?://[^\s<>`]+)',
