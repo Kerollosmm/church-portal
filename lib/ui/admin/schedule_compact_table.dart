@@ -299,7 +299,7 @@ class _TitleCell extends StatelessWidget {
                   badge.text,
                   maxLines: 1,
                   softWrap: false,
-                  style: TextStyle(fontSize: 11, color: pal.pillForeground(badge.color), fontWeight: FontWeight.w700),
+                  style: TextStyle(fontSize: 12, color: pal.pillForeground(badge.color), fontWeight: FontWeight.w700),
                 ),
               ),
           ],
