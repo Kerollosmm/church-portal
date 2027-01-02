@@ -15,6 +15,7 @@ import 'package:church_portal/ui/pages/item_detail_page.dart';
 import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/golden.dart';
+import 'package:church_portal/ui/widgets/milestone_card.dart';
 import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -254,8 +255,43 @@ void _registerFallbackTests() {
   });
 }
 
+_AboutTestRepo _manyItemsRepo() => _AboutTestRepo(
+      testSettings: _sampleRepo().testSettings,
+      testMilestones: _sampleRepo().testMilestones,
+      testSaints: [
+        for (var i = 0; i < 12; i++)
+          Saint(
+            id: 'st-$i',
+            nameAr: 'القديس $i',
+            nameEn: 'Saint $i',
+            feastCopticAr: '15 هاتور',
+            bioAr: 'سيرة مختصرة للقديس رقم $i في تاريخ الكنيسة القبطية.',
+          ),
+      ],
+      testPriests: [
+        for (var i = 0; i < 12; i++)
+          Priest(
+            id: 'pr-s-$i',
+            name: 'القس خادم $i',
+            nameEn: 'Fr. Serving $i',
+            ordinationDate: '2015-01-01',
+            bioAr: 'سُيم كاهناً عام 2015. يخدم الكنيسة بأمانة.',
+          ),
+        for (var i = 0; i < 6; i++)
+          Priest(
+            id: 'pr-d-$i',
+            name: 'القمص متنيح $i',
+            nameEn: 'Fr. Departed $i',
+            status: 'departed',
+            ordinationDate: '1990-01-01',
+            departedDate: '2020-01-01',
+          ),
+      ],
+    );
+
 void _registerGridLayoutTests() {
-  testWidgets('AboutPage at 1366px enables equalRowHeights on all five grids and aligns card rows', (tester) async {
+  testWidgets('AboutPage at 1366px uses five single-pass SliverResponsiveGrid sections without IntrinsicHeight',
+      (tester) async {
     tester.view.physicalSize = const Size(1366, 2600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -264,31 +300,114 @@ void _registerGridLayoutTests() {
     await tester.pumpWidget(_wrapApp(const AboutPage(highlightId: 'priests'), repo: _sampleRepo()));
     await tester.pumpAndSettle();
 
-    final grids = tester.widgetList<ResponsiveGrid>(find.byType(ResponsiveGrid)).toList();
-    expect(grids, hasLength(5));
-    expect(grids.every((g) => g.equalRowHeights), isTrue);
-    expect(find.byIcon(Icons.person), findsNWidgets(2));
-
+    final grids = tester.widgetList<SliverResponsiveGrid>(find.byType(SliverResponsiveGrid)).toList();
     final altarCards = find.descendant(
-      of: find.byType(ResponsiveGrid).first,
+      of: find.byType(SliverResponsiveGrid).first,
       matching: find.byType(PosterSurfaceCard),
     );
-    expect(altarCards, findsNWidgets(3));
     final altarHeights = [for (var i = 0; i < 3; i++) tester.getSize(altarCards.at(i)).height];
-    expect(altarHeights[0], closeTo(altarHeights[1], 0.5));
-    expect(altarHeights[1], closeTo(altarHeights[2], 0.5));
 
-    final msShort = tester.getSize(find.byKey(const ValueKey('aboutCard-ms-short'))).height;
-    final msLong = tester.getSize(find.byKey(const ValueKey('aboutCard-ms-long'))).height;
-    expect(msShort, closeTo(msLong, 0.5));
+    expect({
+      'sliverGridCount': grids.length,
+      'allSinglePass': grids.every((g) => !g.equalRowHeights),
+      'responsiveGridCount': find.byType(ResponsiveGrid).evaluate().length,
+      'intrinsicHeightCount': find.byType(IntrinsicHeight).evaluate().length,
+      'personPlaceholderCount': find.byIcon(Icons.person).evaluate().length,
+      'altarCardCount': altarCards.evaluate().length,
+      'altarMinHeightMet': altarHeights.every((h) => h >= 76),
+      'milestoneCount': find.byType(MilestoneCard).evaluate().length,
+      'saintDetailsLinks': find.descendant(of: find.byType(SaintCard), matching: find.byType(DetailsLink)).evaluate().length,
+    }, {
+      'sliverGridCount': 5,
+      'allSinglePass': true,
+      'responsiveGridCount': 0,
+      'intrinsicHeightCount': 0,
+      'personPlaceholderCount': 2,
+      'altarCardCount': 3,
+      'altarMinHeightMet': true,
+      'milestoneCount': 2,
+      'saintDetailsLinks': 2,
+    });
+  });
 
-    final stA = find.byKey(const ValueKey('aboutCard-st-no-photo'));
-    final stB = find.byKey(const ValueKey('aboutCard-st-with-photo'));
-    expect(tester.getSize(stA).height, closeTo(tester.getSize(stB).height, 0.5));
+  testWidgets('AboutPage virtualizes off-screen SaintCard and PriestCard rows until scrolled into view', (tester) async {
+    tester.view.physicalSize = const Size(1000, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
 
-    final linkABottom = tester.getRect(find.descendant(of: stA, matching: find.byType(DetailsLink))).bottom;
-    final linkBBottom = tester.getRect(find.descendant(of: stB, matching: find.byType(DetailsLink))).bottom;
-    expect(linkABottom, closeTo(linkBBottom, 0.5));
+    MediaCache.instance.clear();
+    await tester.pumpWidget(_wrapApp(const AboutPage(), repo: _manyItemsRepo()));
+    await tester.pumpAndSettle();
+
+    final saintsBefore = find.byType(SaintCard).evaluate().length;
+    final priestsBefore = find.byType(PriestCard).evaluate().length;
+
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('aboutCard-pr-d-5')),
+      400,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    final priestsAfter = find.byType(PriestCard).evaluate().length;
+    expect({
+      'intrinsicHeightCount': find.byType(IntrinsicHeight).evaluate().length,
+      'saintsDeferred': saintsBefore < 12,
+      'priestsDeferredInitially': priestsBefore == 0,
+      'priestsBuiltAfterScroll': priestsAfter > 0,
+      'tailDepartedVisible': find.byKey(const ValueKey('aboutCard-pr-d-5')).evaluate().isNotEmpty,
+    }, {
+      'intrinsicHeightCount': 0,
+      'saintsDeferred': true,
+      'priestsDeferredInitially': true,
+      'priestsBuiltAfterScroll': true,
+      'tailDepartedVisible': true,
+    });
+  });
+
+  testWidgets('AboutPage attaches priests highlight target to Departed Priests header when Serving Priests is empty',
+      (tester) async {
+    tester.view.physicalSize = const Size(1000, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final departedOnlyRepo = _AboutTestRepo(
+      testSettings: _sampleRepo().testSettings,
+      testMilestones: const [],
+      testSaints: const [],
+      testPriests: const [
+        Priest(id: 'pr-dep-only', name: 'القمص متى', status: 'departed', departedDate: '2020-05-01'),
+      ],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(departedOnlyRepo),
+          mediaRepositoryProvider.overrideWithValue(_FakeMediaRepo()),
+          featuresStreamProvider.overrideWithStream(
+            (_) => Stream.value(FeatureSettings.defaults.copyWith(sections: {...FeatureSettings.defaults.sections, Sections.priests: false})),
+          ),
+        ],
+        child: MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('ar')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(const Locale('ar')),
+          home: const Scaffold(body: AboutPage(highlightId: 'priests')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect({
+      'highlightedTargetCount': find.byKey(const Key('highlighted-target')).evaluate().length,
+      'departedCardVisible': find.byKey(const ValueKey('aboutCard-pr-dep-only')).evaluate().isNotEmpty,
+      'intrinsicHeightCount': find.byType(IntrinsicHeight).evaluate().length,
+    }, {
+      'highlightedTargetCount': 1,
+      'departedCardVisible': true,
+      'intrinsicHeightCount': 0,
+    });
   });
 
   for (final scale in const [1.0, 2.0]) {
@@ -305,12 +424,12 @@ void _registerGridLayoutTests() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      final stARect = tester.getRect(find.byKey(const ValueKey('aboutCard-st-no-photo')));
-      final stBRect = tester.getRect(find.byKey(const ValueKey('aboutCard-st-with-photo')));
+      final stARect = tester.getRect(find.byKey(const ValueKey('aboutCard-st-no-photo'), skipOffstage: false));
+      final stBRect = tester.getRect(find.byKey(const ValueKey('aboutCard-st-with-photo'), skipOffstage: false));
       expect(stBRect.top, greaterThanOrEqualTo(stARect.bottom));
 
-      final msARect = tester.getRect(find.byKey(const ValueKey('aboutCard-ms-short')));
-      final msBRect = tester.getRect(find.byKey(const ValueKey('aboutCard-ms-long')));
+      final msARect = tester.getRect(find.byKey(const ValueKey('aboutCard-ms-short'), skipOffstage: false));
+      final msBRect = tester.getRect(find.byKey(const ValueKey('aboutCard-ms-long'), skipOffstage: false));
       expect(msBRect.top, greaterThanOrEqualTo(msARect.bottom));
     });
   }

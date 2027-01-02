@@ -225,11 +225,11 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      final priestsJump = find.byKey(const Key('aboutJump-priests'));
+      final priestsJump = find.byKey(const Key('aboutJump-priests'), skipOffstage: false);
       final sz = tester.getSize(priestsJump);
       expect({
-        'hasJumpBar': find.byKey(const Key('aboutSectionJumps')).evaluate().isNotEmpty,
-        'hasHistoryJump': find.byKey(const Key('aboutJump-history')).evaluate().isNotEmpty,
+        'hasJumpBar': find.byKey(const Key('aboutSectionJumps'), skipOffstage: false).evaluate().isNotEmpty,
+        'hasHistoryJump': find.byKey(const Key('aboutJump-history'), skipOffstage: false).evaluate().isNotEmpty,
         'hasPriestsJump': priestsJump.evaluate().isNotEmpty,
         'touchTargetOk': sz.width >= 48 && sz.height >= 48,
       }, {
