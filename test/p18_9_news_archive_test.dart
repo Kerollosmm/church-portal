@@ -16,6 +16,7 @@ import 'package:church_portal/domain/bidi.dart' show isolateWesternNumeralsInTex
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/image_style.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/rules.dart' show alertsScheduleStateKey;
 import 'package:church_portal/domain/time_format.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/news_page.dart';
@@ -813,6 +814,65 @@ void main() {
         'sameHeaderAfterP2Idle': true,
         'rebuiltAfterP2Ends': true,
         'p2PastAfterEndsAt': 1,
+      });
+    });
+
+    testWidgets('keeps alert active at exact endsAt equality and rebuilds to past on endsAt + 30s', (tester) async {
+      final ctrl = StreamController<DateTime>.broadcast();
+      addTearDown(ctrl.close);
+      final endsAt = DateTime.utc(2026, 12, 16, 12, 5);
+      final before = endsAt.subtract(const Duration(seconds: 30));
+      final after = endsAt.add(const Duration(seconds: 30));
+      final alert = _makeAlert('boundary', endsAt: endsAt, updatedAt: before);
+      final keyBefore = alertsScheduleStateKey([alert], before);
+      final keyAtEquality = alertsScheduleStateKey([alert], endsAt);
+      final keyAfter = alertsScheduleStateKey([alert], after);
+      final repo = _PagedNewsRepo(onFetch: (_, _) async => NewsArchivePage(items: [alert]));
+
+      await tester.pumpWidget(_wrapClockNewsPage(repo, ctrl.stream));
+      ctrl.add(before);
+      await tester.pumpAndSettle();
+      final headerBefore = tester.widget<PageHeader>(find.byType(PageHeader));
+      final activeBefore = find.descendant(of: find.byKey(const Key('newsCard-boundary')), matching: find.text('Active')).evaluate().length;
+
+      ctrl.add(endsAt);
+      await tester.pump();
+      final sameHeaderAtEquality = identical(headerBefore, tester.widget<PageHeader>(find.byType(PageHeader)));
+      final activeAtEquality = find.descendant(of: find.byKey(const Key('newsCard-boundary')), matching: find.text('Active')).evaluate().length;
+
+      ctrl.add(after);
+      await tester.pumpAndSettle();
+      final rebuiltAfterExpiry = !identical(headerBefore, tester.widget<PageHeader>(find.byType(PageHeader)));
+      final pastAfterExpiry = find.descendant(of: find.byKey(const Key('newsCard-boundary')), matching: find.text('Past')).evaluate().length;
+
+      await tester.tap(find.byKey(const Key('newsFilter-active')));
+      await tester.pumpAndSettle();
+      final activeFilterAfterExpiry = find.byKey(const Key('newsCard-boundary')).evaluate().length;
+
+      await tester.tap(find.byKey(const Key('newsFilter-past')));
+      await tester.pumpAndSettle();
+      final pastFilterAfterExpiry = find.byKey(const Key('newsCard-boundary')).evaluate().length;
+
+      expect({
+        'keyUnchangedAtEquality': keyBefore == keyAtEquality,
+        'keyChangedAfterExpiry': keyAfter != keyAtEquality,
+        'activeBefore': activeBefore,
+        'sameHeaderAtEquality': sameHeaderAtEquality,
+        'activeAtEquality': activeAtEquality,
+        'rebuiltAfterExpiry': rebuiltAfterExpiry,
+        'pastAfterExpiry': pastAfterExpiry,
+        'activeFilterAfterExpiry': activeFilterAfterExpiry,
+        'pastFilterAfterExpiry': pastFilterAfterExpiry,
+      }, {
+        'keyUnchangedAtEquality': true,
+        'keyChangedAfterExpiry': true,
+        'activeBefore': 1,
+        'sameHeaderAtEquality': true,
+        'activeAtEquality': 1,
+        'rebuiltAfterExpiry': true,
+        'pastAfterExpiry': 1,
+        'activeFilterAfterExpiry': 0,
+        'pastFilterAfterExpiry': 1,
       });
     });
   });
