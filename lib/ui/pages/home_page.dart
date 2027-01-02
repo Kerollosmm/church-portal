@@ -85,19 +85,17 @@ class HomePage extends ConsumerWidget {
         children.add(Padding(
           key: const ValueKey('home-nextMass+quickContacts'),
           padding: const EdgeInsets.only(bottom: 12),
-          child: IntrinsicHeight(
-            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Expanded(
-                flex: first ? 3 : 2,
-                child: first ? const _DeferredNextMassCard(wideLayout: false) : const _QuickContacts(),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                flex: first ? 2 : 3,
-                child: first ? const _QuickContacts() : const _DeferredNextMassCard(wideLayout: false),
-              ),
-            ]),
-          ),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+              flex: first ? 3 : 2,
+              child: first ? const _DeferredNextMassCard(wideLayout: false) : const _QuickContacts(),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              flex: first ? 2 : 3,
+              child: first ? const _QuickContacts() : const _DeferredNextMassCard(wideLayout: false),
+            ),
+          ]),
         ));
         i++;
         continue;
@@ -415,7 +413,7 @@ class _MilestonesBlock extends StatelessWidget {
               loading: const PosterStateCard.loading(lineCount: 3, skeletonHeight: 120),
               builder: (context, items) => buildDeferredMilestoneGrid(
                 items: items,
-                gridBuilder: (children) => ResponsiveGrid(equalRowHeights: true, children: children),
+                gridBuilder: (children) => ResponsiveGrid(children: children),
                 loadingPlaceholder: const PosterStateCard.loading(lineCount: 3, skeletonHeight: 120),
               ),
             ),
@@ -443,53 +441,56 @@ class _HomeServiceTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.pal;
     final poster = pal.poster;
-    return MergeSemantics(
-      child: PosterSurfaceCard(
-        variant: PosterSurfaceVariant.parchment,
-        elevated: false,
-        padding: const EdgeInsets.all(Space.posterCard),
-        onTap: onTap,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            ExcludeSemantics(
-              child: Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  gradient: pal.barGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: poster.gold.withValues(alpha: 0.28), width: kPosterBorderWidth),
-                ),
-                child: Icon(icon, color: pal.onBarAccent, size: 24),
+    final card = PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
+      elevated: false,
+      padding: const EdgeInsets.all(Space.posterCard),
+      onTap: onTap,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          ExcludeSemantics(
+            child: Container(
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(
+                gradient: pal.barGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: poster.gold.withValues(alpha: 0.28), width: kPosterBorderWidth),
               ),
+              child: Icon(icon, color: pal.onBarAccent, size: 24),
             ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(title, style: displayStyle(context, size: 21, color: pal.primary, height: 1.35)),
-                  if (subtitle.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      maxLines: subtitleMaxLines,
-                      overflow: subtitleMaxLines != null ? TextOverflow.ellipsis : null,
-                      style: TextStyle(color: poster.parchmentMuted, fontSize: 13.5, height: 1.55),
-                    ),
-                  ],
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(title, style: displayStyle(context, size: 21, color: pal.primary, height: 1.35)),
+                if (subtitle.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    maxLines: subtitleMaxLines,
+                    overflow: subtitleMaxLines != null ? TextOverflow.ellipsis : null,
+                    style: TextStyle(color: poster.parchmentMuted, fontSize: 13.5, height: 1.55),
+                  ),
                 ],
-              ),
+              ],
             ),
-            const SizedBox(width: 8),
-            ExcludeSemantics(
-              child: Icon(Icons.chevron_right_rounded, size: 22, color: pal.primary),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(width: 8),
+          ExcludeSemantics(
+            child: Icon(Icons.chevron_right_rounded, size: 22, color: pal.primary),
+          ),
+        ],
       ),
+    );
+    return MergeSemantics(
+      child: subtitleMaxLines != null
+          ? ConstrainedBox(constraints: const BoxConstraints(minHeight: 112), child: card)
+          : card,
     );
   }
 }
@@ -540,7 +541,7 @@ class _DirectoryBlock extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _HomeSectionHeader(title: context.tr('directory'), accent: context.tr('accentServices')),
-        ResponsiveGrid(alignment: WrapAlignment.center, equalRowHeights: true, children: cards),
+        ResponsiveGrid(alignment: WrapAlignment.center, children: cards),
       ],
     );
   }
@@ -1405,8 +1406,8 @@ class PhoneRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final normalizedNumber = normalizeDigits(phone.number);
     final target = semanticLabel ?? '${context.pick(phone.labelAr, phone.labelEn)} $normalizedNumber'.trim();
-    // Avoid LayoutBuilder here so PhoneRow works inside HomePage's
-    // IntrinsicHeight row on desktop.
+    // Avoid LayoutBuilder here so PhoneRow stays compatible with callers that
+    // measure intrinsic dimensions (e.g. responsive grids on desktop).
     final width = MediaQuery.sizeOf(context).width;
     final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
     final isWide = width >= 900;

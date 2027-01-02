@@ -214,7 +214,7 @@ void _registerHomePairedAndGridTests() {
     expect(find.byKey(const Key('quickContactsGoldDivider')), findsOneWidget);
   });
 
-  testWidgets('Home milestones and directory grids use equalRowHeights, clamped subtitles, and chevron cues',
+  testWidgets('Home milestones and directory grids use single-pass Wrap, clamped subtitles, and chevron cues',
       (tester) async {
     await _pumpHome(tester, size: const Size(1366, 1200));
 
@@ -226,7 +226,7 @@ void _registerHomePairedAndGridTests() {
     final milestoneGrid = tester.widget<ResponsiveGrid>(
       find.descendant(of: milestonesFinder, matching: find.byType(ResponsiveGrid)),
     );
-    expect(milestoneGrid.equalRowHeights, isTrue);
+    expect(milestoneGrid.equalRowHeights, isFalse);
 
     final dirFinder = find.byKey(const ValueKey('home-directory'));
     await tester.scrollUntilVisible(dirFinder, 400, scrollable: scrollable);
@@ -235,7 +235,7 @@ void _registerHomePairedAndGridTests() {
     final dirGrid = tester.widget<ResponsiveGrid>(
       find.descendant(of: dirFinder, matching: find.byType(ResponsiveGrid)),
     );
-    expect(dirGrid.equalRowHeights, isTrue);
+    expect(dirGrid.equalRowHeights, isFalse);
 
     expect(find.descendant(of: dirFinder, matching: find.text('اعرف المزيد')), findsNothing);
     expect(find.descendant(of: dirFinder, matching: find.byIcon(Icons.chevron_right_rounded)), findsWidgets);
