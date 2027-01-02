@@ -160,6 +160,7 @@ class PosterSurfaceCard extends StatefulWidget {
 class _PosterSurfaceCardState extends State<PosterSurfaceCard> {
   static const Duration _hoverDuration = Duration(milliseconds: 150);
 
+  final GlobalKey _contentKey = GlobalKey();
   bool _hovered = false;
 
   @override
@@ -229,71 +230,27 @@ class _PosterSurfaceCardState extends State<PosterSurfaceCard> {
     );
   }
 
-  List<Widget> _buildEdgeOverlays(OccasionColors pal, bool isEspresso) {
-    final poster = pal.poster;
-    final topEdgeGlow = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: [
-        (isEspresso ? poster.gold : poster.mist).withValues(alpha: isEspresso ? 0.10 : 0.32),
-        (isEspresso ? poster.gold : poster.mist).withValues(alpha: 0.0),
-      ],
+  Widget _buildCardBox(
+    BoxDecoration decoration,
+    Widget child,
+    Duration animDuration,
+  ) {
+    if (widget.onTap != null && animDuration > Duration.zero) {
+      return AnimatedContainer(
+        duration: animDuration,
+        curve: Curves.easeOut,
+        margin: widget.margin,
+        clipBehavior: widget.clipBehavior,
+        decoration: decoration,
+        child: child,
+      );
+    }
+    return Container(
+      margin: widget.margin,
+      clipBehavior: widget.clipBehavior,
+      decoration: decoration,
+      child: child,
     );
-    final topGoldFade = LinearGradient(
-      begin: AlignmentDirectional.centerStart,
-      end: AlignmentDirectional.centerEnd,
-      colors: [
-        poster.gold.withValues(alpha: 0.0),
-        poster.gold.withValues(alpha: isEspresso ? 0.52 : 0.40),
-        poster.gold.withValues(alpha: 0.0),
-      ],
-      stops: const [0.04, 0.5, 0.96],
-    );
-    final bottomGoldFade = LinearGradient(
-      begin: AlignmentDirectional.centerStart,
-      end: AlignmentDirectional.centerEnd,
-      colors: [
-        poster.goldDeep.withValues(alpha: 0.0),
-        poster.goldDeep.withValues(alpha: isEspresso ? 0.34 : 0.24),
-        poster.goldDeep.withValues(alpha: 0.0),
-      ],
-      stops: const [0.08, 0.5, 0.92],
-    );
-    return [
-      Positioned(
-        top: 0,
-        left: 0,
-        right: 0,
-        height: 18,
-        child: IgnorePointer(
-          child: ExcludeSemantics(
-            child: DecoratedBox(decoration: BoxDecoration(gradient: topEdgeGlow)),
-          ),
-        ),
-      ),
-      Positioned(
-        top: 0,
-        left: 0,
-        right: 0,
-        height: 1.5,
-        child: IgnorePointer(
-          child: ExcludeSemantics(
-            child: DecoratedBox(decoration: BoxDecoration(gradient: topGoldFade)),
-          ),
-        ),
-      ),
-      Positioned(
-        bottom: 0,
-        left: 0,
-        right: 0,
-        height: 1.5,
-        child: IgnorePointer(
-          child: ExcludeSemantics(
-            child: DecoratedBox(decoration: BoxDecoration(gradient: bottomGoldFade)),
-          ),
-        ),
-      ),
-    ];
   }
 
   @override
@@ -333,23 +290,26 @@ class _PosterSurfaceCardState extends State<PosterSurfaceCard> {
       );
     }
 
-    Widget box = AnimatedContainer(
-      duration: animDuration,
-      curve: Curves.easeOut,
-      margin: widget.margin,
-      clipBehavior: widget.clipBehavior,
-      decoration: BoxDecoration(
-        color: bg,
-        gradient: _surfaceGradient(pal, isEspresso),
-        borderRadius: borderRadius,
-        border: Border.all(color: _borderColor(pal, isEspresso, hovered), width: kPosterBorderWidth),
-        boxShadow: _cardShadows(pal, isEspresso, hovered),
-      ),
-      child: Stack(
-        fit: StackFit.passthrough,
-        children: [content, ..._buildEdgeOverlays(pal, isEspresso)],
-      ),
+    final decoration = BoxDecoration(
+      color: bg,
+      gradient: _surfaceGradient(pal, isEspresso),
+      borderRadius: borderRadius,
+      border: Border.all(color: _borderColor(pal, isEspresso, hovered), width: kPosterBorderWidth),
+      boxShadow: _cardShadows(pal, isEspresso, hovered),
     );
+
+    final paintedContent = CustomPaint(
+      key: _contentKey,
+      foregroundPainter: _PosterCardEdgePainter(
+        topGlowColor: isEspresso ? poster.gold : poster.mist,
+        goldColor: poster.gold,
+        goldDeepColor: poster.goldDeep,
+        isEspresso: isEspresso,
+      ),
+      child: content,
+    );
+
+    Widget box = _buildCardBox(decoration, paintedContent, animDuration);
 
     if (widget.onTap != null) {
       box = MouseRegion(
@@ -365,6 +325,88 @@ class _PosterSurfaceCardState extends State<PosterSurfaceCard> {
     }
     return box;
   }
+}
+
+class _PosterCardEdgePainter extends CustomPainter {
+  static const double _topGlowHeight = 18;
+  static const double _goldRuleHeight = 1.5;
+  static const List<double> _topGoldStops = [0.04, 0.5, 0.96];
+  static const List<double> _bottomGoldStops = [0.08, 0.5, 0.92];
+
+  final Color topGlowColor;
+  final Color goldColor;
+  final Color goldDeepColor;
+  final bool isEspresso;
+
+  const _PosterCardEdgePainter({
+    required this.topGlowColor,
+    required this.goldColor,
+    required this.goldDeepColor,
+    required this.isEspresso,
+  });
+
+  void _paintGradientRect(Canvas canvas, Rect rect, LinearGradient gradient) {
+    if (rect.isEmpty) return;
+    canvas.drawRect(rect, Paint()..shader = gradient.createShader(rect));
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+
+    final topGlowHeight = size.height < _topGlowHeight ? size.height : _topGlowHeight;
+    _paintGradientRect(
+      canvas,
+      Rect.fromLTWH(0, 0, size.width, topGlowHeight),
+      LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          topGlowColor.withValues(alpha: isEspresso ? 0.10 : 0.32),
+          topGlowColor.withValues(alpha: 0.0),
+        ],
+      ),
+    );
+
+    final topRuleHeight = size.height < _goldRuleHeight ? size.height : _goldRuleHeight;
+    _paintGradientRect(
+      canvas,
+      Rect.fromLTWH(0, 0, size.width, topRuleHeight),
+      LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [
+          goldColor.withValues(alpha: 0.0),
+          goldColor.withValues(alpha: isEspresso ? 0.52 : 0.40),
+          goldColor.withValues(alpha: 0.0),
+        ],
+        stops: _topGoldStops,
+      ),
+    );
+
+    final bottomTop = (size.height - _goldRuleHeight).clamp(0.0, size.height);
+    _paintGradientRect(
+      canvas,
+      Rect.fromLTWH(0, bottomTop, size.width, size.height - bottomTop),
+      LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [
+          goldDeepColor.withValues(alpha: 0.0),
+          goldDeepColor.withValues(alpha: isEspresso ? 0.34 : 0.24),
+          goldDeepColor.withValues(alpha: 0.0),
+        ],
+        stops: _bottomGoldStops,
+      ),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _PosterCardEdgePainter oldDelegate) =>
+      oldDelegate.topGlowColor != topGlowColor ||
+      oldDelegate.goldColor != goldColor ||
+      oldDelegate.goldDeepColor != goldDeepColor ||
+      oldDelegate.isEspresso != isEspresso;
 }
 
 /// 2. Poster section header: bundled Arabic display font (`Lalezar`) with an
