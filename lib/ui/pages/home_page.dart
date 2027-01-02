@@ -687,15 +687,10 @@ class _AnnouncementBanner extends ConsumerWidget {
         Expanded(child: Text(text, style: TextStyle(fontWeight: FontWeight.w700, height: 1.6, color: poster.parchmentInk))),
       ],
     );
-    return Container(
+    return PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
       margin: const EdgeInsets.only(bottom: 12),
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: poster.parchmentSurface,
-        borderRadius: BorderRadius.circular(kBannerRadius),
-        border: Border.all(color: poster.goldBorder),
-        boxShadow: pal.panelShadow,
-      ),
+      padding: EdgeInsets.zero,
       child: Stack(
         children: [
           PositionedDirectional(
@@ -1099,7 +1094,13 @@ class _PatronsTeaserContent extends ConsumerWidget {
 
     final showPaintedMoses = !saints.any((s) => s.id == 'moses-black' && f.showImages && s.image != null);
     final showPaintedMaximus = !saints.any((s) => s.id == 'maximus-domadius' && f.showImages && s.image != null);
-    final panels = ResponsiveGrid(maxColumns: 2, minItemWidth: 380, spacing: 18, children: [for (final s in saints.take(2)) saintPanel(s)]);
+    final panels = ResponsiveGrid(
+      maxColumns: 2,
+      minItemWidth: 380,
+      spacing: 18,
+      equalRowHeights: true,
+      children: [for (final s in saints.take(2)) saintPanel(s)],
+    );
     final pal = context.pal;
 
     return Padding(

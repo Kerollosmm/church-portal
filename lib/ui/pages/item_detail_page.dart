@@ -628,6 +628,7 @@ class _DetailView extends ConsumerWidget {
           ResponsiveGrid(
             minItemWidth: 260,
             maxColumns: d.extraFields.length == 2 ? 2 : 3,
+            equalRowHeights: true,
             children: [for (final c in d.extraFields) _FieldCard(field: c)],
           ),
         ],
@@ -689,15 +690,12 @@ class _DetailView extends ConsumerWidget {
           SectionTitle(context.tr('contactRegister'), icon: Icons.call_rounded),
           if (contacts.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: contacts),
           if (note.isNotEmpty)
-            Container(
+            PosterSurfaceCard(
               key: const Key('detailContactNote'),
+              variant: PosterSurfaceVariant.parchment,
+              elevated: false,
               margin: const EdgeInsets.only(top: 10),
               padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: context.pal.background,
-                borderRadius: BorderRadius.circular(kBannerRadius),
-                border: Border.all(color: context.pal.ornament.withValues(alpha: 0.5)),
-              ),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Icon(Icons.info_outline_rounded, color: context.pal.goldText),
                 const SizedBox(width: 10),
@@ -1052,13 +1050,10 @@ class _FieldCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final title = isolateWesternNumeralsInText(context.pick(field.titleAr, field.titleEn).trim(), isRtl: context.isAr);
     final value = isolateWesternNumeralsInText(context.pick(field.valueAr, field.valueEn).trim(), isRtl: context.isAr);
-    return Container(
+    return PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
+      elevated: false,
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: context.pal.background,
-        borderRadius: BorderRadius.circular(kBannerRadius),
-        border: Border.all(color: context.pal.ornament.withValues(alpha: 0.45)),
-      ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (title.isNotEmpty)
           Text(title,
@@ -1089,7 +1084,7 @@ class _DetailFactsCard extends StatelessWidget {
   final List<Widget> actions;
   const _DetailFactsCard({required this.facts, required this.actions});
 
-  Widget _buildContent(BoxConstraints constraints) {
+  Widget _buildContent(BuildContext context, BoxConstraints constraints) {
     if (facts.isEmpty) {
       return Align(
         alignment: AlignmentDirectional.centerStart,
@@ -1104,7 +1099,9 @@ class _DetailFactsCard extends StatelessWidget {
       ],
     );
     if (actions.isEmpty) return factsCol;
-    if (constraints.maxWidth >= 560) {
+    final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    final effectiveWidth = textScale > 1.0 ? constraints.maxWidth / textScale : constraints.maxWidth;
+    if (constraints.maxWidth >= 560 && effectiveWidth >= 560) {
       return Row(
         key: const Key('detailFactsWideRow'),
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1170,7 +1167,7 @@ class _DetailFactsCard extends StatelessWidget {
           key: const Key('detailFacts'),
           variant: PosterSurfaceVariant.parchment,
           padding: const EdgeInsets.all(16),
-          child: LayoutBuilder(builder: (context, constraints) => _buildContent(constraints)),
+          child: LayoutBuilder(builder: (context, constraints) => _buildContent(context, constraints)),
         ),
       );
 }

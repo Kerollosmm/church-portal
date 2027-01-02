@@ -13,6 +13,7 @@ import '../../core/theme.dart';
 import '../../core/web_push_bridge.dart';
 import '../../data/error_reporting.dart';
 import '../../data/web_push_repository.dart' deferred as web_push;
+import '../../domain/bidi.dart' show firstStrongIsolate, formatWesternBidi;
 import '../../domain/cairo_time.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart' show parseHm;
@@ -22,6 +23,7 @@ import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/common.dart';
 import '../widgets/deferred_action.dart';
+import '../widgets/poster_system.dart';
 import '../widgets/reminder_sheet.dart';
 
 /// Strings only this deferred chunk uses (registered before it builds).
@@ -195,6 +197,32 @@ class NotificationsPage extends ConsumerStatefulWidget {
   @override
   ConsumerState<NotificationsPage> createState() => _NotificationsPageState();
 }
+
+class _PushView {
+  const _PushView({
+    required this.permState,
+    required this.pushSettings,
+    required this.pushEnv,
+    required this.prefs,
+    required this.prefsNotifier,
+    required this.isWeb,
+    required this.os,
+  });
+
+  final PushPermissionState permState;
+  final PushSettings pushSettings;
+  final PushEnv pushEnv;
+  final PushPrefs prefs;
+  final PushPrefsNotifier prefsNotifier;
+  final bool isWeb;
+  final InstallOs os;
+
+  bool get canConfigurePush =>
+      permState == PushPermissionState.granted || permState == PushPermissionState.defaultState;
+}
+
+TextStyle _noteStyle(Color color, {double height = 1.45, FontWeight? weight}) =>
+    TextStyle(fontSize: 14, color: color, height: height, fontWeight: weight);
 
 class _NotificationsPageState extends ConsumerState<NotificationsPage> with WidgetsBindingObserver {
   dynamic _webPushRepo;
@@ -481,19 +509,8 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
     final web = widget.isWeb ?? kIsWeb;
     final pushSettings = ref.watch(pushSettingsProvider);
     final pushEnv = ref.watch(pushEnvProvider);
-    if (!pushSettings.enabled) {
-      return PageBody(
-        maxContentWidth: 720,
-        children: [
-          EmptyState(
-            icon: Icons.notifications_off_outlined,
-            message: context.tr(web ? 'notificationsUnsupported' : 'notificationsUnsupportedApp'),
-          ),
-        ],
-      );
-    }
+    if (!pushSettings.enabled) return _buildDisabledPage(context, web);
 
-    final pal = context.pal;
     final installEnv = ref.watch(installEnvProvider);
     final prefs = ref.watch(pushPrefsProvider);
     final prefsNotifier = ref.read(pushPrefsProvider.notifier);
@@ -513,642 +530,567 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
       isWeb: web,
     );
 
-    // Platform filtering: on web, verse, katameros and feasts are on Home
-    final platformKey = web ? 'web' : 'app';
-    final availableTypes = pushSettings.offered.where((t) {
-      final ch = channelOf(t, platformKey);
-      return ch != PlatformOwnerChannel.none;
-    }).toList();
+    final view = _PushView(
+      permState: permState,
+      pushSettings: pushSettings,
+      pushEnv: pushEnv,
+      prefs: prefs,
+      prefsNotifier: prefsNotifier,
+      isWeb: web,
+      os: osInfo.os,
+    );
+    return _buildPage(context, view);
+  }
 
-    final canConfigurePush =
-        permState == PushPermissionState.granted || permState == PushPermissionState.defaultState;
-
+  Widget _buildPage(BuildContext context, _PushView view) {
+    final web = view.isWeb;
     return PageBody(
       maxContentWidth: 720,
       header: CustomizablePageHeader(
-          pageKey: CustomizablePages.notifications,
-          title: context.tr('notifications'),
-          icon: Icons.notifications_active_outlined,
+        pageKey: CustomizablePages.notifications,
+        title: context.tr('notifications'),
+        icon: Icons.notifications_active_outlined,
+      ),
+      children: [
+        const PageIntro(pageKey: CustomizablePages.notifications),
+        _buildStatusCard(context, view),
+        if (!web && defaultTargetPlatform == TargetPlatform.android) _buildBatteryGuideButton(context),
+        SectionTitle(
+          context.tr('visitorPushTypesTitle'),
+          icon: Icons.tune_rounded,
+          compact: true,
         ),
-        children: [
-          const PageIntro(pageKey: CustomizablePages.notifications),
-
-          // Unified state-driven hero card
-          _buildStatusCard(
-            context,
-            pal,
-            permState,
-            pushSettings,
-            pushEnv,
-            prefsNotifier,
-            ref,
-            // Re-read the permission so a grant or denial shows right away.
-            () => ref.invalidate(pushPermissionProvider),
-            isWeb: web,
-            os: osInfo.os,
-          ),
-
-          if (!web && defaultTargetPlatform == TargetPlatform.android)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: TextButton.icon(
-                  icon: Icon(Icons.battery_saver_outlined, size: 18, color: pal.primary),
-                  label: Text(
-                    context.tr('notificationsBatteryGuideLink'),
-                    style: TextStyle(fontSize: 13, color: pal.primary),
-                  ),
-                  onPressed: () => context.go('/notifications/battery'),
-                ),
-              ),
-            ),
-
-          // Per-type toggles section
-          SectionTitle(
-            context.tr('visitorPushTypesTitle'),
-            icon: Icons.tune_rounded,
-            compact: true,
-          ),
-          if (!canConfigurePush) ...[
-            Text(
-              context.tr('notificationsLockedHint'),
-              key: const Key('notificationsLockedHint'),
-              style: TextStyle(fontSize: 12.5, color: pal.muted),
-            ),
-            const SizedBox(height: 8),
-          ],
-
-          Material(
-            color: pal.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: pal.hairline),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                for (int i = 0; i < availableTypes.length; i++) ...[
-                  if (i > 0) Divider(height: 1, color: pal.hairline),
-                  _buildTypeTile(
-                    context,
-                    pal,
-                    availableTypes[i],
-                    prefs,
-                    prefsNotifier,
-                    permState,
-                    pushEnv,
-                    pushSettings,
-                    ref,
-                    isWeb: web,
-                    enabled: canConfigurePush,
-                  ),
-                ],
-              ],
-            ),
-          ),
-
-          // Muted note about web home-page readings
-          if (web)
-            Padding(
-              padding: const EdgeInsetsDirectional.only(top: 10, start: 4, end: 4),
-              child: Text(
-                context.tr('notificationsQuietNoteWeb'),
-                style: TextStyle(fontSize: 12.5, color: pal.muted.withValues(alpha: 0.9), height: 1.4),
-              ),
-            ),
-
-          if (prefs.types.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(48, 48),
-                  foregroundColor: pal.alert,
-                  side: BorderSide(color: pal.alert),
-                ),
-                onPressed: () async {
-                  final confirmed = await _confirmNotificationsAction(
-                    context,
-                    title: context.tr('notificationsConfirmUnsubscribeTitle'),
-                    body: context.tr('notificationsConfirmUnsubscribeBody'),
-                  );
-                  if (!confirmed || !context.mounted) return;
-                  prefsNotifier.clearAll();
-                  var ok = true;
-                  if (web) {
-                    ok = await _syncWebPush(
-                      context,
-                      ref,
-                      pushEnv,
-                      pushSettings,
-                      overridePrefs: prefs.copyWith(
-                        types: const {},
-                        lang: context.isAr ? 'ar' : 'en',
-                        updatedAt: DateTime.now().toUtc(),
-                      ),
-                      isWeb: web,
-                    );
-                  }
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          context.tr(ok ? 'notificationsUnsubscribeConfirm' : 'notificationsUnsubscribeFailed'),
-                        ),
-                      ),
-                    );
-                  }
-                },
-                child: Text(context.tr('notificationsUnsubscribeAll')),
-              ),
-            ),
-          ],
-
-          const SizedBox(height: 14),
-
-          // Quiet hours section
-          _buildQuietHoursSection(
-            context,
-            pal,
-            prefs,
-            prefsNotifier,
-            isWeb: web,
-            os: osInfo.os,
-            enabled: canConfigurePush,
-          ),
-
+        if (!view.canConfigurePush) ..._buildLockedHint(context),
+        _buildTypesCard(context, view),
+        if (web) _buildWebQuietNote(context),
+        if (view.prefs.types.isNotEmpty) ..._buildUnsubscribeAll(context, view),
+        const SizedBox(height: 14),
+        _buildQuietHoursSection(context, view),
+        const SizedBox(height: 28),
+        const MyRemindersSection(),
+        if (web) ...[
           const SizedBox(height: 28),
-
-          // My Reminders section
-          const MyRemindersSection(),
-
-          if (web) ...[
-            const SizedBox(height: 28),
-            _WebPushInboxSection(bridge: ref.watch(webPushBridgeProvider), isWeb: web),
-          ],
-
-          const SizedBox(height: 32),
+          _WebPushInboxSection(bridge: ref.watch(webPushBridgeProvider), isWeb: web),
         ],
-      );
+        const SizedBox(height: 32),
+      ],
+    );
   }
 
-  Widget _buildStatusCard(
-    BuildContext context,
-    dynamic pal,
-    PushPermissionState state,
-    PushSettings pushSettings,
-    PushEnv pushEnv,
-    PushPrefsNotifier prefsNotifier,
-    WidgetRef ref,
-    VoidCallback onPermissionChanged, {
-    required bool isWeb,
-    required InstallOs os,
-  }) {
-    switch (state) {
-      case PushPermissionState.inAppBrowser:
-        return Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: pal.alert.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: pal.alert.withValues(alpha: 0.4)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.open_in_browser, color: pal.alert, size: 22),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      context.tr('notificationsInAppBrowser'),
-                      style: TextStyle(fontSize: 13, color: pal.ink, height: 1.45),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.copy, size: 18),
-                label: Text(context.tr('notificationsCopyLink')),
-                onPressed: () async {
-                  final url = NotificationsPage.shareableNotificationsUrlForUri(Uri.base);
-                  try {
-                    await Clipboard.setData(ClipboardData(text: url));
-                    if (mounted) setState(() => _copyFailed = false);
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(context.tr('notificationsLinkCopied')),
-                        ),
-                      );
-                    }
-                  } catch (_) {
-                    if (mounted) setState(() => _copyFailed = true);
-                  }
-                },
-              ),
-              if (_copyFailed) ...[
-                const SizedBox(height: 10),
-                Text(
-                  context.tr('notificationsCopyFailed'),
-                  style: TextStyle(fontSize: 12.5, color: pal.muted),
-                ),
-                const SizedBox(height: 4),
-                SelectableText(
-                  NotificationsPage.shareableNotificationsUrlForUri(Uri.base),
-                  textDirection: TextDirection.ltr,
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: pal.primaryDeep),
-                ),
-              ],
+  Widget _buildDisabledPage(BuildContext context, bool web) {
+    return PageBody(
+      maxContentWidth: 720,
+      children: [
+        EmptyState(
+          icon: Icons.notifications_off_outlined,
+          message: context.tr(web ? 'notificationsUnsupported' : 'notificationsUnsupportedApp'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBatteryGuideButton(BuildContext context) {
+    final pal = context.pal;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: TextButton.icon(
+          style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: pal.primary),
+          icon: Icon(Icons.battery_saver_outlined, size: 18, color: pal.primary),
+          label: Text(context.tr('notificationsBatteryGuideLink'), style: _noteStyle(pal.primary, height: 1.4)),
+          onPressed: () => context.go('/notifications/battery'),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildLockedHint(BuildContext context) {
+    return [
+      Text(
+        context.tr('notificationsLockedHint'),
+        key: const Key('notificationsLockedHint'),
+        style: _noteStyle(context.pal.muted),
+      ),
+      const SizedBox(height: 8),
+    ];
+  }
+
+  Widget _buildTypesCard(BuildContext context, _PushView view) {
+    final pal = context.pal;
+    final platformKey = view.isWeb ? 'web' : 'app';
+    final availableTypes = view.pushSettings.offered
+        .where((type) => channelOf(type, platformKey) != PlatformOwnerChannel.none)
+        .toList();
+    return PosterSurfaceCard(
+      padding: EdgeInsets.zero,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          children: [
+            for (int i = 0; i < availableTypes.length; i++) ...[
+              if (i > 0) Divider(height: 1, color: pal.hairline),
+              _buildTypeTile(context, view, availableTypes[i]),
             ],
-          ),
-        );
+          ],
+        ),
+      ),
+    );
+  }
 
-      case PushPermissionState.iosNeedsInstall:
-        return Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: pal.surfaceAlt,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: pal.hairline),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.apple, color: pal.goldText, size: 22),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      context.tr('notificationsIosNeedsInstallTitle'),
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: pal.ink),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                context.tr('notificationsIosNeedsInstallBody'),
-                style: TextStyle(fontSize: 13, color: pal.muted, height: 1.5),
-              ),
-              const SizedBox(height: 12),
-              _buildIosStep(
-                context,
-                pal,
-                icon: Icons.ios_share,
-                text: context.tr('notificationsIosStep1'),
-              ),
-              const SizedBox(height: 8),
-              _buildIosStep(
-                context,
-                pal,
-                icon: Icons.add_box_outlined,
-                text: context.tr('notificationsIosStep2'),
-              ),
-              const SizedBox(height: 8),
-              _buildIosStep(
-                context,
-                pal,
-                icon: Icons.open_in_new,
-                text: context.tr('notificationsIosStep3'),
-              ),
-            ],
-          ),
-        );
+  Widget _buildWebQuietNote(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(top: 10, start: 4, end: 4),
+      child: Text(context.tr('notificationsQuietNoteWeb'), style: _noteStyle(context.pal.muted)),
+    );
+  }
 
-      case PushPermissionState.iosTooOld:
-        return _buildAlertBox(
-          pal,
-          Icons.system_update_alt,
-          context.tr('notificationsIosTooOld'),
-          pal.alert,
-        );
-
-      case PushPermissionState.unsupported:
-        return _buildAlertBox(
-          pal,
-          Icons.notifications_off_outlined,
-          context.tr(isWeb ? 'notificationsUnsupported' : 'notificationsUnsupportedApp'),
-          pal.muted,
-        );
-
-      case PushPermissionState.denied:
-        return Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: pal.alert.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: pal.alert.withValues(alpha: 0.4)),
+  List<Widget> _buildUnsubscribeAll(BuildContext context, _PushView view) {
+    final pal = context.pal;
+    return [
+      const SizedBox(height: 14),
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: OutlinedButton(
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            foregroundColor: pal.alert,
+            side: BorderSide(color: pal.alert),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.block, color: pal.alert, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      context.tr(isWeb ? 'notificationsBlockedTitle' : 'notificationsBlockedTitleApp'),
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: pal.alert),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.lock_outline, color: pal.muted, size: 18),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      context.tr(NotificationsPage.blockedInstructionsKey(isWeb: isWeb, os: os)),
-                      style: TextStyle(fontSize: 12.5, color: pal.ink, height: 1.5),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (!isWeb)
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.settings_outlined, size: 18),
-                      label: Text(context.tr('notificationsOpenSettingsButton')),
-                      onPressed: () async {
-                        await pushEnv.openSystemSettings();
-                      },
-                    ),
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.refresh, size: 18),
-                    label: Text(context.tr('notificationsRecheckButton')),
-                    onPressed: () async {
-                      if (!isWeb) {
-                        await pushEnv.refreshPermission();
-                      }
-                      if (!mounted) return;
-                      onPermissionChanged();
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                context.tr('notificationsPrivacyNote'),
-                style: TextStyle(fontSize: 12, color: pal.muted, height: 1.4),
-              ),
-            ],
-          ),
-        );
+          onPressed: () => _onUnsubscribeAll(context, view),
+          child: Text(context.tr('notificationsUnsubscribeAll')),
+        ),
+      ),
+    ];
+  }
 
-      case PushPermissionState.defaultState:
-        final canRequest = isWeb ? pushSettings.canRequestPermission : pushSettings.enabled;
-        return Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: pal.surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: pal.hairline),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.notifications_active_outlined, color: pal.goldText, size: 22),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      context.tr(isWeb ? 'notificationsAllowPromptTitle' : 'notificationsAllowPromptTitleApp'),
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: pal.primaryDeep),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                context.tr(isWeb ? 'notificationsAllowPromptBody' : 'notificationsAllowPromptBodyApp'),
-                style: TextStyle(fontSize: 13.5, color: pal.muted, height: 1.5),
-              ),
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                icon: _requestingPermission
-                    ? SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: pal.disabledSpinnerFor()),
-                      )
-                    : const Icon(Icons.notifications_active),
-                label: Text(_requestingPermission
-                    ? context.tr('notificationsAllowing')
-                    : context.tr(isWeb ? 'notificationsAllowBrowserButton' : 'notificationsEnableButton')),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(48, 48),
-                ),
-                onPressed: canRequest && !_requestingPermission
-                    ? () async {
-                        // Called straight from the tap: browsers only show the
-                        // prompt for a user gesture.
-                        setState(() {
-                          _requestingPermission = true;
-                          _promptDismissed = false;
-                        });
-                        String res;
-                        try {
-                          res = await ref.read(webPushBridgeProvider).requestPermission();
-                        } catch (_) {
-                          res = 'default';
-                        }
-                        if (!mounted) return;
-                        setState(() {
-                          _requestingPermission = false;
-                          _promptDismissed = res != 'granted' && res != 'denied';
-                        });
-                        if (res == 'granted') {
-                          prefsNotifier.firstOptIn();
-                          if (isWeb && context.mounted) {
-                            final syncOk = await _syncWebPush(
-                              context,
-                              ref,
-                              pushEnv,
-                              pushSettings,
-                              isWeb: isWeb,
-                            );
-                            if (!mounted || !context.mounted) return;
-                            _showSyncErrorIfNeeded(context, syncOk);
-                          }
-                          if (mounted && context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(context.tr('notificationsAllowedNow')),
-                              ),
-                            );
-                          }
-                        } else if (res == 'denied' && context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(context.tr('notificationsPermissionDisabled')),
-                            ),
-                          );
-                        }
-                        if (!mounted) return;
-                        onPermissionChanged();
-                      }
-                    : null,
-              ),
-              if (_promptDismissed && !_requestingPermission)
-                Padding(
-                  key: const Key('notificationsPromptDismissed'),
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    context.tr('notificationsPromptDismissed'),
-                    style: TextStyle(fontSize: 12.5, color: pal.alert, height: 1.5),
-                  ),
-                ),
-              if (isWeb && !pushSettings.canRequestPermission)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    context.tr('notificationsComingSoon'),
-                    style: TextStyle(fontSize: 12, color: pal.muted),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-            ],
-          ),
-        );
-
-      case PushPermissionState.granted:
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          decoration: BoxDecoration(
-            color: pal.success.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: pal.success.withValues(alpha: 0.4)),
-          ),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
-              final isNarrow = constraints.maxWidth < 320 || textScale >= 1.4;
-              final textItem = Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.check_circle_outline, color: pal.success, size: 20),
-                  const SizedBox(width: 10),
-                  Flexible(
-                    child: Text(
-                      context.tr('notificationsEnabledChip'),
-                      style: TextStyle(fontWeight: FontWeight.bold, color: pal.success, fontSize: 14),
-                    ),
-                  ),
-                ],
-              );
-              final testBtn = OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: pal.primary,
-                ),
-                icon: const Icon(Icons.notifications_none, size: 16),
-                label: Text(context.tr('notificationsTestButton'), style: const TextStyle(fontSize: 12)),
-                onPressed: () async {
-                  final bridge = ref.read(webPushBridgeProvider);
-                  final title = context.isAr ? 'اختبار الإشعارات' : 'Notification Test';
-                  final ok = isWeb
-                      ? await bridge.showSwTestNotification((
-                          title: title,
-                          body: context.isAr
-                              ? 'إشعار تجريبي يعمل بنجاح على هذا المتصفح'
-                              : 'Test notification received successfully on this browser',
-                          link: '/notifications',
-                        ))
-                      : await bridge.showLocalNotification((
-                          title: title,
-                          body: context.isAr
-                              ? 'تم إرسال إشعار تجريبي بنجاح على هذا الجهاز'
-                              : 'Test notification sent successfully on this device',
-                          icon: null,
-                          link: '/notifications',
-                        ));
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          context.tr(
-                            ok
-                                ? (isWeb ? 'notificationsTestSent' : 'notificationsTestSentApp')
-                                : 'notificationsPermissionDisabled',
-                          ),
-                        ),
-                      ),
-                    );
-                  }
-                },
-              );
-
-              if (isNarrow) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    textItem,
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: testBtn,
-                    ),
-                  ],
-                );
-              }
-
-              return Row(
-                children: [
-                  Expanded(child: textItem),
-                  testBtn,
-                ],
-              );
-            },
-          ),
-        );
+  Future<void> _onUnsubscribeAll(BuildContext context, _PushView view) async {
+    final confirmed = await _confirmNotificationsAction(
+      context,
+      title: context.tr('notificationsConfirmUnsubscribeTitle'),
+      body: context.tr('notificationsConfirmUnsubscribeBody'),
+    );
+    if (!confirmed || !context.mounted) return;
+    view.prefsNotifier.clearAll();
+    var ok = true;
+    if (view.isWeb) {
+      ok = await _syncWebPush(
+        context,
+        ref,
+        view.pushEnv,
+        view.pushSettings,
+        overridePrefs: view.prefs.copyWith(
+          types: const {},
+          lang: context.isAr ? 'ar' : 'en',
+          updatedAt: DateTime.now().toUtc(),
+        ),
+        isWeb: view.isWeb,
+      );
+    }
+    if (context.mounted) {
+      _showSnack(context, ok ? 'notificationsUnsubscribeConfirm' : 'notificationsUnsubscribeFailed');
     }
   }
 
-  Widget _buildAlertBox(dynamic pal, IconData icon, String message, Color color) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withValues(alpha: 0.4)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+  void _showSnack(BuildContext context, String key) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr(key))));
+  }
+
+  Widget _buildStatusCard(BuildContext context, _PushView view) {
+    final pal = context.pal;
+    return switch (view.permState) {
+      PushPermissionState.inAppBrowser => _buildInAppBrowserCard(context),
+      PushPermissionState.iosNeedsInstall => _buildIosNeedsInstallCard(context),
+      PushPermissionState.iosTooOld =>
+        _buildAlertBox(pal, Icons.system_update_alt, context.tr('notificationsIosTooOld'), pal.alert),
+      PushPermissionState.unsupported => _buildAlertBox(
+          pal,
+          Icons.notifications_off_outlined,
+          context.tr(view.isWeb ? 'notificationsUnsupported' : 'notificationsUnsupportedApp'),
+          pal.muted,
+        ),
+      PushPermissionState.denied => _buildDeniedCard(context, view),
+      PushPermissionState.defaultState => _buildPermissionPromptCard(context, view),
+      PushPermissionState.granted => _buildGrantedCard(context, view),
+    };
+  }
+
+  Widget _buildInAppBrowserCard(BuildContext context) {
+    final pal = context.pal;
+    return PosterSurfaceCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Icon(icon, color: color, size: 22),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              message,
-              style: TextStyle(fontSize: 13, color: pal.ink, height: 1.45),
-            ),
+          _buildIconMessageRow(pal, Icons.open_in_browser, pal.alert, context.tr('notificationsInAppBrowser')),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+            icon: const Icon(Icons.copy, size: 18),
+            label: Text(context.tr('notificationsCopyLink')),
+            onPressed: () => _copyShareableLink(context),
           ),
+          if (_copyFailed) ..._buildCopyFailedNote(context),
         ],
       ),
     );
   }
 
+  Future<void> _copyShareableLink(BuildContext context) async {
+    final url = NotificationsPage.shareableNotificationsUrlForUri(Uri.base);
+    try {
+      await Clipboard.setData(ClipboardData(text: url));
+      if (mounted) setState(() => _copyFailed = false);
+      if (context.mounted) _showSnack(context, 'notificationsLinkCopied');
+    } catch (_) {
+      if (mounted) setState(() => _copyFailed = true);
+    }
+  }
+
+  List<Widget> _buildCopyFailedNote(BuildContext context) {
+    final pal = context.pal;
+    return [
+      const SizedBox(height: 10),
+      Text(context.tr('notificationsCopyFailed'), style: _noteStyle(pal.muted)),
+      const SizedBox(height: 4),
+      SelectableText(
+        NotificationsPage.shareableNotificationsUrlForUri(Uri.base),
+        textDirection: TextDirection.ltr,
+        style: _noteStyle(pal.primaryDeep, weight: FontWeight.w600),
+      ),
+    ];
+  }
+
+  Widget _buildIosNeedsInstallCard(BuildContext context) {
+    final pal = context.pal;
+    return PosterSurfaceCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildIosInstallTitle(context),
+          const SizedBox(height: 8),
+          Text(context.tr('notificationsIosNeedsInstallBody'), style: _noteStyle(pal.muted, height: 1.5)),
+          const SizedBox(height: 12),
+          _buildIosStep(context, icon: Icons.ios_share, text: context.tr('notificationsIosStep1')),
+          const SizedBox(height: 8),
+          _buildIosStep(context, icon: Icons.add_box_outlined, text: context.tr('notificationsIosStep2')),
+          const SizedBox(height: 8),
+          _buildIosStep(context, icon: Icons.open_in_new, text: context.tr('notificationsIosStep3')),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildIosInstallTitle(BuildContext context) {
+    final pal = context.pal;
+    return Row(
+      children: [
+        Icon(Icons.apple, color: pal.goldText, size: 22),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            context.tr('notificationsIosNeedsInstallTitle'),
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: pal.ink),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDeniedCard(BuildContext context, _PushView view) {
+    return PosterSurfaceCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildDeniedTitleRow(context, view),
+          const SizedBox(height: 10),
+          _buildDeniedInstructions(context, view),
+          const SizedBox(height: 12),
+          _buildDeniedActions(context, view),
+          const SizedBox(height: 10),
+          Text(context.tr('notificationsPrivacyNote'), style: _noteStyle(context.pal.muted)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDeniedTitleRow(BuildContext context, _PushView view) {
+    final pal = context.pal;
+    return Row(
+      children: [
+        Icon(Icons.block, color: pal.alert, size: 20),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            context.tr(view.isWeb ? 'notificationsBlockedTitle' : 'notificationsBlockedTitleApp'),
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: pal.alert),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDeniedInstructions(BuildContext context, _PushView view) {
+    final pal = context.pal;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.lock_outline, color: pal.muted, size: 18),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            context.tr(NotificationsPage.blockedInstructionsKey(isWeb: view.isWeb, os: view.os)),
+            style: _noteStyle(pal.ink, height: 1.5),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDeniedActions(BuildContext context, _PushView view) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        if (!view.isWeb)
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+            icon: const Icon(Icons.settings_outlined, size: 18),
+            label: Text(context.tr('notificationsOpenSettingsButton')),
+            onPressed: () async {
+              await view.pushEnv.openSystemSettings();
+            },
+          ),
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+          icon: const Icon(Icons.refresh, size: 18),
+          label: Text(context.tr('notificationsRecheckButton')),
+          onPressed: () => _recheckPermission(view),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _recheckPermission(_PushView view) async {
+    if (!view.isWeb) await view.pushEnv.refreshPermission();
+    if (!mounted) return;
+    _onPermissionChanged();
+  }
+
+  void _onPermissionChanged() => ref.invalidate(pushPermissionProvider);
+
+  Widget _buildPermissionPromptCard(BuildContext context, _PushView view) {
+    return PosterSurfaceCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildPromptTitleRow(context, view),
+          const SizedBox(height: 8),
+          Text(
+            context.tr(view.isWeb ? 'notificationsAllowPromptBody' : 'notificationsAllowPromptBodyApp'),
+            style: _noteStyle(context.pal.muted, height: 1.5),
+          ),
+          const SizedBox(height: 14),
+          _buildAllowButton(context, view),
+          if (_promptDismissed && !_requestingPermission) _buildPromptDismissedNote(context),
+          if (view.isWeb && !view.pushSettings.canRequestPermission) _buildComingSoonNote(context),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPromptTitleRow(BuildContext context, _PushView view) {
+    final pal = context.pal;
+    return Row(
+      children: [
+        Icon(Icons.notifications_active_outlined, color: pal.goldText, size: 22),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            context.tr(view.isWeb ? 'notificationsAllowPromptTitle' : 'notificationsAllowPromptTitleApp'),
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: pal.primaryDeep),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAllowButton(BuildContext context, _PushView view) {
+    final pal = context.pal;
+    final canRequest = view.isWeb ? view.pushSettings.canRequestPermission : view.pushSettings.enabled;
+    return FilledButton.icon(
+      icon: _requestingPermission
+          ? SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2, color: pal.disabledSpinnerFor()),
+            )
+          : const Icon(Icons.notifications_active),
+      label: Text(_requestingPermission
+          ? context.tr('notificationsAllowing')
+          : context.tr(view.isWeb ? 'notificationsAllowBrowserButton' : 'notificationsEnableButton')),
+      style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+      onPressed: canRequest && !_requestingPermission ? () => _onAllowPressed(context, view) : null,
+    );
+  }
+
+  Widget _buildPromptDismissedNote(BuildContext context) {
+    return Padding(
+      key: const Key('notificationsPromptDismissed'),
+      padding: const EdgeInsets.only(top: 8),
+      child: Text(context.tr('notificationsPromptDismissed'), style: _noteStyle(context.pal.alert, height: 1.5)),
+    );
+  }
+
+  Widget _buildComingSoonNote(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Text(
+        context.tr('notificationsComingSoon'),
+        style: _noteStyle(context.pal.muted),
+        textAlign: TextAlign.center,
+      ),
+    );
+  }
+
+  Future<void> _onAllowPressed(BuildContext context, _PushView view) async {
+    setState(() {
+      _requestingPermission = true;
+      _promptDismissed = false;
+    });
+    final res = await _requestPermissionOrDefault();
+    if (!mounted) return;
+    setState(() {
+      _requestingPermission = false;
+      _promptDismissed = res != 'granted' && res != 'denied';
+    });
+    if (!context.mounted) return;
+    await _handlePromptResult(context, view, res);
+    if (!mounted) return;
+    _onPermissionChanged();
+  }
+
+  Future<String> _requestPermissionOrDefault() async {
+    try {
+      return await ref.read(webPushBridgeProvider).requestPermission();
+    } catch (_) {
+      return 'default';
+    }
+  }
+
+  Future<void> _handlePromptResult(BuildContext context, _PushView view, String res) async {
+    if (res == 'granted') {
+      view.prefsNotifier.firstOptIn();
+      if (view.isWeb && context.mounted) {
+        final syncOk = await _syncWebPush(context, ref, view.pushEnv, view.pushSettings, isWeb: view.isWeb);
+        if (!mounted || !context.mounted) return;
+        _showSyncErrorIfNeeded(context, syncOk);
+      }
+      if (mounted && context.mounted) _showSnack(context, 'notificationsAllowedNow');
+    } else if (res == 'denied' && context.mounted) {
+      _showSnack(context, 'notificationsPermissionDisabled');
+    }
+  }
+
+  Widget _buildGrantedCard(BuildContext context, _PushView view) {
+    final pal = context.pal;
+    return PosterSurfaceCard(
+      padding: const EdgeInsets.symmetric(horizontal: Space.posterCard, vertical: Space.m),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+          final isNarrow = constraints.maxWidth < 320 || textScale >= 1.4;
+          final textItem = _buildEnabledChip(context, pal);
+          final testBtn = _buildTestButton(context, pal, view);
+          if (isNarrow) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                textItem,
+                const SizedBox(height: 8),
+                Align(alignment: AlignmentDirectional.centerEnd, child: testBtn),
+              ],
+            );
+          }
+          return Row(children: [Expanded(child: textItem), testBtn]);
+        },
+      ),
+    );
+  }
+
+  Widget _buildEnabledChip(BuildContext context, OccasionColors pal) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.check_circle_outline, color: pal.success, size: 20),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Text(
+            context.tr('notificationsEnabledChip'),
+            style: TextStyle(fontWeight: FontWeight.bold, color: pal.success, fontSize: 14),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTestButton(BuildContext context, OccasionColors pal, _PushView view) {
+    return OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: pal.primary),
+      icon: const Icon(Icons.notifications_none, size: 18),
+      label: Text(context.tr('notificationsTestButton'), style: const TextStyle(fontSize: 14, height: 1.4)),
+      onPressed: () => _sendTestNotification(context, view.isWeb),
+    );
+  }
+
+  Future<void> _sendTestNotification(BuildContext context, bool isWeb) async {
+    final bridge = ref.read(webPushBridgeProvider);
+    final title = context.isAr ? 'اختبار الإشعارات' : 'Notification Test';
+    final ok = isWeb
+        ? await bridge.showSwTestNotification((
+            title: title,
+            body: context.isAr
+                ? 'إشعار تجريبي يعمل بنجاح على هذا المتصفح'
+                : 'Test notification received successfully on this browser',
+            link: '/notifications',
+          ))
+        : await bridge.showLocalNotification((
+            title: title,
+            body: context.isAr
+                ? 'تم إرسال إشعار تجريبي بنجاح على هذا الجهاز'
+                : 'Test notification sent successfully on this device',
+            icon: null,
+            link: '/notifications',
+          ));
+    if (context.mounted) {
+      _showSnack(
+        context,
+        ok ? (isWeb ? 'notificationsTestSent' : 'notificationsTestSentApp') : 'notificationsPermissionDisabled',
+      );
+    }
+  }
+
+  Widget _buildAlertBox(OccasionColors pal, IconData icon, String message, Color color) {
+    return PosterSurfaceCard(child: _buildIconMessageRow(pal, icon, color, message));
+  }
+
+  Widget _buildIconMessageRow(OccasionColors pal, IconData icon, Color color, String message) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, color: color, size: 22),
+        const SizedBox(width: 10),
+        Expanded(child: Text(message, style: _noteStyle(pal.ink, height: 1.5))),
+      ],
+    );
+  }
+
   Widget _buildIosStep(
-    BuildContext context,
-    dynamic pal, {
+    BuildContext context, {
     required IconData icon,
     required String text,
   }) {
+    final pal = context.pal;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1157,98 +1099,76 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
         Expanded(
           child: Text(
             text,
-            style: TextStyle(fontSize: 12.5, color: pal.ink, height: 1.4),
+            style: _noteStyle(pal.ink),
           ),
         ),
       ],
     );
   }
 
-  Widget _buildTypeTile(
-    BuildContext context,
-    dynamic pal,
-    NotifyType type,
-    PushPrefs prefs,
-    PushPrefsNotifier prefsNotifier,
-    PushPermissionState permState,
-    PushEnv pushEnv,
-    PushSettings pushSettings,
-    WidgetRef ref, {
-    required bool isWeb,
-    required bool enabled,
-  }) {
-    final isSelected = prefs.types.contains(type);
+  Widget _buildTypeTile(BuildContext context, _PushView view, NotifyType type) {
+    final pal = context.pal;
+    final enabled = view.canConfigurePush;
+    final isSelected = view.prefs.types.contains(type);
     final title = context.isAr ? type.labelAr : type.labelEn;
     final desc = context.isAr ? type.descriptionAr : type.descriptionEn;
 
     return SwitchListTile(
       value: isSelected,
-      onChanged: !enabled
-          ? null
-          : (turnOn) async {
-        if (turnOn && permState != PushPermissionState.granted) {
-          if (isWeb) {
-            if (!pushSettings.canRequestPermission) return;
-            final res = await ref.read(webPushBridgeProvider).requestPermission();
-            if (!mounted) return;
-            if (res == 'granted') {
-              prefsNotifier.toggleType(type);
-              var syncOk = true;
-              if (context.mounted) {
-                syncOk = await _syncWebPush(context, ref, pushEnv, pushSettings, isWeb: isWeb);
-              }
-              if (!mounted || !context.mounted) return;
-              ref.invalidate(pushPermissionProvider);
-              _showSyncErrorIfNeeded(context, syncOk);
-            } else {
-              ref.invalidate(pushPermissionProvider);
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(context.tr('notificationsPermissionDisabled')),
-                  ),
-                );
-              }
-            }
-          } else {
-            final res = await ref.read(webPushBridgeProvider).requestPermission();
-            if (!mounted) return;
-            if (res == 'granted') {
-              prefsNotifier.toggleType(type);
-              ref.invalidate(pushPermissionProvider);
-            } else {
-              ref.invalidate(pushPermissionProvider);
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(context.tr('notificationsPermissionDisabled')),
-                  ),
-                );
-              }
-            }
-          }
-        } else {
-          prefsNotifier.toggleType(type);
-          if (isWeb &&
-              (permState == PushPermissionState.granted || readWebPushStorageState(pushEnv)?.syncedToken != null) &&
-              context.mounted) {
-            final syncOk = await _syncWebPush(context, ref, pushEnv, pushSettings, isWeb: isWeb);
-            if (!mounted || !context.mounted) return;
-            _showSyncErrorIfNeeded(context, syncOk);
-          }
-        }
-      },
-      title: Text(
-        title,
-        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: enabled ? pal.ink : pal.muted),
-      ),
-      subtitle: Text(
-        desc,
-        style: TextStyle(fontSize: 12.5, color: pal.muted, height: 1.4),
-      ),
+      onChanged: !enabled ? null : (turnOn) => _onTypeToggled(context, view, type, turnOn),
+      title: _switchTitle(context, title, enabled: enabled),
+      subtitle: Text(desc, style: _noteStyle(pal.muted)),
       activeThumbColor: pal.switchOnThumb,
       activeTrackColor: pal.switchOnTrack,
     );
+  }
+
+  Widget _switchTitle(BuildContext context, String text, {required bool enabled}) {
+    final pal = context.pal;
+    return Text(
+      text,
+      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: enabled ? pal.ink : pal.muted),
+    );
+  }
+
+  Future<void> _onTypeToggled(BuildContext context, _PushView view, NotifyType type, bool turnOn) async {
+    if (turnOn && view.permState != PushPermissionState.granted) {
+      await _requestPermissionThenToggle(context, view, type);
+      return;
+    }
+    view.prefsNotifier.toggleType(type);
+    if (_hasWebPushSession(view) && context.mounted) {
+      final syncOk = await _syncWebPush(context, ref, view.pushEnv, view.pushSettings, isWeb: view.isWeb);
+      if (!mounted || !context.mounted) return;
+      _showSyncErrorIfNeeded(context, syncOk);
+    }
+  }
+
+  bool _hasWebPushSession(_PushView view) =>
+      view.isWeb &&
+      (view.permState == PushPermissionState.granted || readWebPushStorageState(view.pushEnv)?.syncedToken != null);
+
+  Future<void> _requestPermissionThenToggle(BuildContext context, _PushView view, NotifyType type) async {
+    if (view.isWeb && !view.pushSettings.canRequestPermission) return;
+    final res = await ref.read(webPushBridgeProvider).requestPermission();
+    if (!mounted) return;
+    if (res != 'granted') {
+      ref.invalidate(pushPermissionProvider);
+      if (context.mounted) _showSnack(context, 'notificationsPermissionDisabled');
+      return;
+    }
+    view.prefsNotifier.toggleType(type);
+    if (view.isWeb) {
+      var syncOk = true;
+      if (context.mounted) {
+        syncOk = await _syncWebPush(context, ref, view.pushEnv, view.pushSettings, isWeb: view.isWeb);
+      }
+      if (!mounted || !context.mounted) return;
+      ref.invalidate(pushPermissionProvider);
+      _showSyncErrorIfNeeded(context, syncOk);
+    } else {
+      ref.invalidate(pushPermissionProvider);
+    }
   }
 
   static TimeOfDay _parseTimeOfDay(String hm, TimeOfDay fallback) {
@@ -1297,16 +1217,8 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
     prefsNotifier.setQuietHours(nextQuiet);
   }
 
-  Widget _buildQuietHoursSection(
-    BuildContext context,
-    dynamic pal,
-    PushPrefs prefs,
-    PushPrefsNotifier prefsNotifier, {
-    required bool isWeb,
-    required InstallOs os,
-    required bool enabled,
-  }) {
-    final fmtTime = context.isAr ? formatTimeArabic : formatTimeLatin;
+  Widget _buildQuietHoursSection(BuildContext context, _PushView view) {
+    final pal = context.pal;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1315,143 +1227,112 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
           style: AppFonts.heading(size: 18, color: pal.primaryDeep),
         ),
         const SizedBox(height: 10),
-        if (isWeb && os == InstallOs.ios)
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: pal.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: pal.hairline),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.nights_stay_outlined, color: pal.goldText, size: 22),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    context.tr('notificationsIosFocusNote'),
-                    style: TextStyle(fontSize: 13.5, color: pal.ink, height: 1.5),
-                  ),
-                ),
-              ],
-            ),
-          )
+        if (view.isWeb && view.os == InstallOs.ios)
+          _buildIosFocusNoteCard(context)
         else
-          Material(
-            color: pal.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: pal.hairline),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SwitchListTile(
-                  key: const Key('quietHoursEnabledSwitch'),
-                  value: prefs.quietHoursEnabled,
-                  onChanged: enabled ? prefsNotifier.setQuietHoursEnabled : null,
-                  title: Text(
-                    context.tr('quietHoursEnableTitle'),
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14.5,
-                      color: enabled ? pal.ink : pal.muted,
-                    ),
-                  ),
-                  subtitle: Text(
-                    isWeb ? context.tr('quietHoursSubtitleWeb') : context.tr('quietHoursSubtitleApp'),
-                    style: TextStyle(fontSize: 12.5, color: pal.muted, height: 1.4),
-                  ),
-                  activeThumbColor: pal.switchOnThumb,
-                  activeTrackColor: pal.switchOnTrack,
-                ),
-                if (prefs.quietHoursEnabled) ...[
-                  Divider(height: 1, color: pal.hairline),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    child: Wrap(
-                      spacing: 12,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        OutlinedButton.icon(
-                          key: const Key('quietHoursFromBtn'),
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                            foregroundColor: pal.primaryDeep,
-                          ),
-                          icon: const Icon(Icons.bedtime_outlined, size: 18),
-                          label: Text('${context.tr('quietHoursFrom')} ${fmtTime(prefs.quiet.from)}'),
-                          onPressed: enabled
-                              ? () => _pickQuietTime(
-                                    context,
-                                    isFrom: true,
-                                    prefs: prefs,
-                                    prefsNotifier: prefsNotifier,
-                                  )
-                              : null,
-                        ),
-                        OutlinedButton.icon(
-                          key: const Key('quietHoursToBtn'),
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                            foregroundColor: pal.primaryDeep,
-                          ),
-                          icon: const Icon(Icons.wb_sunny_outlined, size: 18),
-                          label: Text('${context.tr('quietHoursTo')} ${fmtTime(prefs.quiet.to)}'),
-                          onPressed: enabled
-                              ? () => _pickQuietTime(
-                                    context,
-                                    isFrom: false,
-                                    prefs: prefs,
-                                    prefsNotifier: prefsNotifier,
-                                  )
-                              : null,
-                        ),
-                      ],
-                    ),
-                  ),
-                  Divider(height: 1, color: pal.hairline),
-                  SwitchListTile(
-                    key: const Key('quietHoursRemindersSwitch'),
-                    value: prefs.remindersRespectQuietHours,
-                    onChanged: enabled ? prefsNotifier.setRemindersRespectQuietHours : null,
-                    title: Text(
-                      context.tr('quietHoursRemindersTitle'),
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14.5,
-                        color: enabled ? pal.ink : pal.muted,
-                      ),
-                    ),
-                    activeThumbColor: pal.switchOnThumb,
-                    activeTrackColor: pal.switchOnTrack,
-                  ),
-                ],
-              ],
-            ),
-          ),
-        if (!isWeb && defaultTargetPlatform == TargetPlatform.iOS)
-          Padding(
-            key: const Key('quietHoursIosNativeNote'),
-            padding: const EdgeInsetsDirectional.only(top: 10, start: 4, end: 4),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.info_outline, size: 16, color: pal.muted),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    context.tr('quietHoursIosNativeNote'),
-                    style: TextStyle(fontSize: 12.5, color: pal.muted, height: 1.45),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          _buildQuietHoursPanel(context, view),
+        if (!view.isWeb && defaultTargetPlatform == TargetPlatform.iOS) _buildIosNativeQuietNote(context),
       ],
+    );
+  }
+
+  Widget _buildIosFocusNoteCard(BuildContext context) {
+    final pal = context.pal;
+    return PosterSurfaceCard(
+      child: _buildIconMessageRow(pal, Icons.nights_stay_outlined, pal.goldText, context.tr('notificationsIosFocusNote')),
+    );
+  }
+
+  Widget _buildQuietHoursPanel(BuildContext context, _PushView view) {
+    return PosterSurfaceCard(
+      padding: EdgeInsets.zero,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildQuietEnabledSwitch(context, view),
+            if (view.prefs.quietHoursEnabled) ..._buildQuietDetails(context, view),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildQuietEnabledSwitch(BuildContext context, _PushView view) {
+    final pal = context.pal;
+    final enabled = view.canConfigurePush;
+    return SwitchListTile(
+      key: const Key('quietHoursEnabledSwitch'),
+      value: view.prefs.quietHoursEnabled,
+      onChanged: enabled ? view.prefsNotifier.setQuietHoursEnabled : null,
+      title: _switchTitle(context, context.tr('quietHoursEnableTitle'), enabled: enabled),
+      subtitle: Text(
+        view.isWeb ? context.tr('quietHoursSubtitleWeb') : context.tr('quietHoursSubtitleApp'),
+        style: _noteStyle(pal.muted),
+      ),
+      activeThumbColor: pal.switchOnThumb,
+      activeTrackColor: pal.switchOnTrack,
+    );
+  }
+
+  List<Widget> _buildQuietDetails(BuildContext context, _PushView view) {
+    final pal = context.pal;
+    final enabled = view.canConfigurePush;
+    return [
+      Divider(height: 1, color: pal.hairline),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _buildQuietTimeButton(context, view, isFrom: true),
+            _buildQuietTimeButton(context, view, isFrom: false),
+          ],
+        ),
+      ),
+      Divider(height: 1, color: pal.hairline),
+      SwitchListTile(
+        key: const Key('quietHoursRemindersSwitch'),
+        value: view.prefs.remindersRespectQuietHours,
+        onChanged: enabled ? view.prefsNotifier.setRemindersRespectQuietHours : null,
+        title: _switchTitle(context, context.tr('quietHoursRemindersTitle'), enabled: enabled),
+        activeThumbColor: pal.switchOnThumb,
+        activeTrackColor: pal.switchOnTrack,
+      ),
+    ];
+  }
+
+  Widget _buildQuietTimeButton(BuildContext context, _PushView view, {required bool isFrom}) {
+    final pal = context.pal;
+    final fmtTime = context.isAr ? formatTimeArabic : formatTimeLatin;
+    final time = isFrom ? view.prefs.quiet.from : view.prefs.quiet.to;
+    return OutlinedButton.icon(
+      key: Key(isFrom ? 'quietHoursFromBtn' : 'quietHoursToBtn'),
+      style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: pal.primaryDeep),
+      icon: Icon(isFrom ? Icons.bedtime_outlined : Icons.wb_sunny_outlined, size: 18),
+      label: Text('${context.tr(isFrom ? 'quietHoursFrom' : 'quietHoursTo')} ${formatWesternBidi(fmtTime(time))}'),
+      onPressed: view.canConfigurePush
+          ? () => _pickQuietTime(context, isFrom: isFrom, prefs: view.prefs, prefsNotifier: view.prefsNotifier)
+          : null,
+    );
+  }
+
+  Widget _buildIosNativeQuietNote(BuildContext context) {
+    final pal = context.pal;
+    return Padding(
+      key: const Key('quietHoursIosNativeNote'),
+      padding: const EdgeInsetsDirectional.only(top: 10, start: 4, end: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.info_outline, size: 16, color: pal.muted),
+          const SizedBox(width: 6),
+          Expanded(child: Text(context.tr('quietHoursIosNativeNote'), style: _noteStyle(pal.muted))),
+        ],
+      ),
     );
   }
 }
@@ -1567,42 +1448,38 @@ class _WebPushInboxSectionState extends State<_WebPushInboxSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            Text(
-              context.tr('notificationsInboxTitle'),
-              style: AppFonts.heading(size: 18, color: pal.primaryDeep),
-            ),
-            if (_items.isNotEmpty)
-              TextButton(
-                key: const Key('notificationsInboxClearBtn'),
-                onPressed: _clear,
-                child: Text(context.tr('notificationsInboxClear')),
-              ),
-          ],
-        ),
+        _buildHeader(context, pal),
         const SizedBox(height: 8),
         if (_items.isEmpty)
-          Container(
+          PosterStateCard.empty(
             key: const Key('notificationsInboxEmptyCard'),
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: pal.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: pal.hairline),
-            ),
-            child: Text(
-              context.tr('notificationsInboxEmpty'),
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13.5, color: pal.muted, height: 1.5),
-            ),
+            icon: Icons.notifications_none_outlined,
+            message: context.tr('notificationsInboxEmpty'),
           )
         else
           for (final item in _items) _WebPushInboxCard(item: item),
+      ],
+    );
+  }
+
+  Widget _buildHeader(BuildContext context, OccasionColors pal) {
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        Text(
+          context.tr('notificationsInboxTitle'),
+          style: AppFonts.heading(size: 18, color: pal.primaryDeep),
+        ),
+        if (_items.isNotEmpty)
+          TextButton(
+            key: const Key('notificationsInboxClearBtn'),
+            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+            onPressed: _clear,
+            child: Text(context.tr('notificationsInboxClear')),
+          ),
       ],
     );
   }
@@ -1617,62 +1494,49 @@ class _WebPushInboxCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.pal;
     final target = safeNotificationLink(item.link);
-    final cairoAt = CairoTime.fromInstant(item.receivedAt);
-    final dateStr = formatDate(cairoAt, arabic: context.isAr);
-    final hm = '${cairoAt.hour.toString().padLeft(2, '0')}:${cairoAt.minute.toString().padLeft(2, '0')}';
-    final timeStr = context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm);
     final cardKey = item.nid.isNotEmpty ? Key('webPushInboxItem-${item.nid}') : null;
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
+      padding: const EdgeInsets.only(bottom: Space.s),
+      child: PosterSurfaceCard(
         key: cardKey,
-        color: pal.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: pal.hairline),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => GoRouter.maybeOf(context)?.go(target),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          item.title,
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: pal.ink),
-                        ),
-                        if (item.body.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            item.body,
-                            style: TextStyle(fontSize: 13, color: pal.muted),
-                          ),
-                        ],
-                        const SizedBox(height: 6),
-                        Text(
-                          '$dateStr • $timeStr',
-                          style: TextStyle(fontSize: 12, color: pal.muted),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Icon(Icons.chevron_right, size: 20, color: pal.muted),
-                ],
-              ),
-            ),
-          ),
+        padding: const EdgeInsets.all(Space.posterCard),
+        onTap: () => GoRouter.maybeOf(context)?.go(target),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(child: _buildTexts(context, pal)),
+            const SizedBox(width: 8),
+            Icon(Icons.chevron_right, size: 20, color: pal.muted),
+          ],
         ),
       ),
+    );
+  }
+
+  String _receivedLabel(BuildContext context) {
+    final cairoAt = CairoTime.fromInstant(item.receivedAt);
+    final dateStr = firstStrongIsolate(formatDate(cairoAt, arabic: context.isAr));
+    final hm = '${cairoAt.hour.toString().padLeft(2, '0')}:${cairoAt.minute.toString().padLeft(2, '0')}';
+    final timeStr = formatWesternBidi(context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm));
+    return '$dateStr • $timeStr';
+  }
+
+  Widget _buildTexts(BuildContext context, OccasionColors pal) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          item.title,
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: pal.ink, height: 1.4),
+        ),
+        if (item.body.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(item.body, style: _noteStyle(pal.muted)),
+        ],
+        const SizedBox(height: 6),
+        Text(_receivedLabel(context), style: _noteStyle(pal.muted, height: 1.4)),
+      ],
     );
   }
 }
@@ -1705,4 +1569,3 @@ Future<bool> _confirmNotificationsAction(
   );
   return result == true;
 }
-

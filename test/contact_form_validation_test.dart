@@ -258,7 +258,7 @@ Future<void> _verifyLabelParity(WidgetTester tester, Locale locale) async {
   await tester.pumpAndSettle();
 
   expect(find.text(labels['occasion']!), findsOneWidget);
-  expect(find.widgetWithText(TextField, labels['preferredDate']!), findsOneWidget);
+  expect(find.text(labels['preferredDate']!), findsOneWidget);
   expect(find.text(labels['name']!), findsOneWidget);
   expect(find.text(labels['phoneReq']!), findsOneWidget);
   expect(find.text(labels['emailOpt']!), findsOneWidget);

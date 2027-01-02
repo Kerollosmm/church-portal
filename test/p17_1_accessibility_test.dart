@@ -20,6 +20,7 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/notifications_page.dart';
 import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/landmarks.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart' show PosterFilterPill;
 import 'package:church_portal/ui/widgets/remind_me.dart';
 import 'package:church_portal/ui/widgets/today_widgets.dart';
 import 'package:flutter/semantics.dart';
@@ -232,16 +233,22 @@ void main() {
       }
     });
 
-    testWidgets('MassSchedulePage, ActivitiesPage, and EducationPage ChoiceChips show checkmarks', (tester) async {
+    testWidgets('MassSchedulePage ChoiceChips show checkmarks and Activities/Education use PosterFilterPill',
+        (tester) async {
       final (router, _) = await _pumpPortal(tester, size: const Size(1400, 1400), locale: const Locale('en'));
-      for (final route in const ['/mass-schedule', '/church-activities', '/church-education']) {
+      router.go('/mass-schedule');
+      await tester.pumpAndSettle();
+      final chips = tester.widgetList<ChoiceChip>(find.byType(ChoiceChip)).toList();
+      expect(chips, isNotEmpty, reason: '/mass-schedule');
+      for (final chip in chips) {
+        expect(chip.showCheckmark, isNot(false), reason: '/mass-schedule ChoiceChip must not suppress checkmark');
+      }
+      for (final route in const ['/church-activities', '/church-education']) {
         router.go(route);
         await tester.pumpAndSettle();
-        final chips = tester.widgetList<ChoiceChip>(find.byType(ChoiceChip)).toList();
-        expect(chips, isNotEmpty, reason: route);
-        for (final chip in chips) {
-          expect(chip.showCheckmark, isNot(false), reason: '$route ChoiceChip must not suppress checkmark');
-        }
+        final pills = tester.widgetList<PosterFilterPill>(find.byType(PosterFilterPill)).toList();
+        expect(pills, isNotEmpty, reason: route);
+        expect(pills.any((p) => p.selected), isTrue, reason: '$route must mark an active PosterFilterPill');
       }
     });
   });

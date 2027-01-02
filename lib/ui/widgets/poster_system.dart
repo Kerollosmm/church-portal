@@ -583,6 +583,91 @@ class PosterDateTab extends StatelessWidget {
   }
 }
 
+/// 3b. Unified poster filter pill: warm parchment surface with antique-gold
+/// border when unselected, deep espresso surface with cream ink and active gold
+/// border when selected, optional leading icon, keyboard focus ring, guaranteed
+/// minimum 48x48dp visible touch target, and no Material checkmark overlay.
+class PosterFilterPill extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+  final IconData? icon;
+  final bool isolateBidi;
+  final String? semanticLabel;
+
+  const PosterFilterPill({
+    super.key,
+    required this.label,
+    required this.selected,
+    this.onTap,
+    this.icon,
+    this.isolateBidi = false,
+    this.semanticLabel,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final poster = context.pal.poster;
+    final bg = selected ? poster.espressoSurface : poster.parchmentSurface;
+    final fg = selected ? poster.espressoInk : poster.parchmentInk;
+    final borderColor = selected ? poster.activeTabBorder : poster.goldBorder.withValues(alpha: 0.55);
+    final borderWidth = selected ? 1.5 : kPosterBorderWidth;
+    final displayLabel = isolateBidi ? posterIsolateBidi(label) : label;
+    final borderRadius = BorderRadius.circular(kPosterRadius);
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: semanticLabel ?? label,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: borderRadius,
+            border: Border.all(color: borderColor, width: borderWidth),
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: FocusRingInkWell(
+              onTap: onTap,
+              borderRadius: borderRadius,
+              focusBorderColor: selected ? poster.espressoInk : context.pal.primary,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Space.l, vertical: Space.s),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (icon != null) ...[
+                      ExcludeSemantics(child: Icon(icon, size: 18, color: fg)),
+                      const SizedBox(width: Space.xs + 2),
+                    ],
+                    Flexible(
+                      child: ExcludeSemantics(
+                        child: Text(
+                          displayLabel,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: fg,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 enum _PosterStateKind { loading, empty, error }
 
 /// 4. Unified poster state card with `.loading`, `.empty`, and `.error` named

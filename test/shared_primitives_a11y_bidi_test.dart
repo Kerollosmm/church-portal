@@ -162,7 +162,7 @@ void main() {
 
         void assertAllChipsAtLeast48(String label) {
           final chips = find.byWidgetPredicate(
-            (w) => w is ChoiceChip || w is FilterChip || w is ActionChip,
+            (w) => w is ChoiceChip || w is FilterChip || w is ActionChip || w is PosterFilterPill,
           );
           expect(chips, findsWidgets, reason: 'Expected chips on $label');
           for (final element in chips.evaluate()) {

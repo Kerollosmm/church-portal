@@ -1717,6 +1717,218 @@ void _registerDeepLinkAndChurchInfoTests() {
       expect(ids, containsAll(['seas-wed-11', 'reg-wed-18']));
       expect(ids, isNot(contains('reg-wed-10')));
     });
+
+    test('replaceWeekdays season excludes regular occurrences superseded by overnight seasonal carryover while keeping outside-window services that run', () {
+      final now = CairoTime.at(2027, 4, 14, 23 * 60); // Wednesday 23:00
+      final vigilSeason = Season(
+        id: 'wed-vigil',
+        key: 'wed_vigil',
+        nameAr: 'سهرة الأربعاء',
+        nameEn: 'Wednesday Vigil',
+        startsAt: CairoTime.at(2027, 4, 14, 22 * 60),
+        endsAt: CairoTime.at(2027, 4, 15, 30), // Thursday 00:30
+        replacesRegular: false,
+        replaceWeekdays: const [3, 4],
+        active: true,
+      );
+      const wedOvernight = Liturgy(
+        id: 'seas-wed-vigil',
+        type: 'praise',
+        nameAr: 'سهرة ليلية',
+        nameEn: 'Overnight Vigil',
+        seasonKey: 'wed_vigil',
+        weekday: 3,
+        start: '23:00',
+        end: '03:00',
+      );
+      const regThuOverlapped = Liturgy(
+        id: 'reg-thu-01',
+        type: 'mass',
+        nameAr: 'قداس الخميس المبكر',
+        nameEn: 'Early Thursday Mass',
+        weekday: 4,
+        start: '01:00',
+        end: '02:00',
+      );
+      const regThuLater = Liturgy(
+        id: 'reg-thu-05',
+        type: 'mass',
+        nameAr: 'قداس الخميس الصباحي',
+        nameEn: 'Morning Thursday Mass',
+        weekday: 4,
+        start: '05:00',
+        end: '07:00',
+      );
+
+      final ids = searchSite(
+        'الخميس',
+        SiteSearchInput(
+          now: now,
+          seasons: [vigilSeason],
+          liturgies: const [wedOvernight, regThuOverlapped, regThuLater],
+        ),
+      ).expand((g) => g.items).map((r) => r.id).toList();
+
+      expect(ids, contains('reg-thu-05'));
+      expect(ids, isNot(contains('reg-thu-01')));
+    });
+
+    test('announced not-yet-started season real service hides active sample overnight carryover without dropping regular mass early', () {
+      final now = CairoTime.at(2027, 4, 14, 22 * 60); // Wednesday 22:00
+      final activeSampleSeason = Season(
+        id: 'season-a',
+        key: 'season_a',
+        nameAr: 'نهضة أ',
+        nameEn: 'Season A',
+        startsAt: CairoTime.at(2027, 4, 14, 20 * 60),
+        endsAt: CairoTime.at(2027, 4, 16, 0),
+        replacesRegular: false,
+        active: true,
+      );
+      final upcomingRealSeason = Season(
+        id: 'season-b',
+        key: 'season_b',
+        nameAr: 'نهضة ب',
+        nameEn: 'Season B',
+        startsAt: CairoTime.at(2027, 4, 14, 22 * 60 + 30),
+        endsAt: CairoTime.at(2027, 4, 15, 10 * 60),
+        replacesRegular: false,
+        announceUpcoming: true,
+        active: true,
+      );
+      const wedSampleVigil = Liturgy(
+        id: 'samp-wed-vigil',
+        type: 'praise',
+        nameAr: 'سهرة عينة',
+        nameEn: 'Sample Vigil',
+        seasonKey: 'season_a',
+        weekday: 3,
+        start: '23:00',
+        end: '03:00',
+        sample: true,
+      );
+      const wedRealPraise = Liturgy(
+        id: 'real-wed-23',
+        type: 'praise',
+        nameAr: 'تسبحة فعلية',
+        nameEn: 'Real Wed Praise',
+        seasonKey: 'season_b',
+        weekday: 3,
+        start: '23:00',
+        end: '23:30',
+        sample: false,
+      );
+      const thuRealMass = Liturgy(
+        id: 'real-thu-08',
+        type: 'mass',
+        nameAr: 'قداس موسمي 8',
+        nameEn: 'Seasonal Thu 8 Mass',
+        seasonKey: 'season_b',
+        weekday: 4,
+        start: '08:00',
+        end: '09:30',
+        sample: false,
+      );
+      const regThuSampleMass = Liturgy(
+        id: 'reg-thu-01',
+        type: 'mass',
+        nameAr: 'قداس الخميس المبكر',
+        nameEn: 'Early Thursday Mass',
+        weekday: 4,
+        start: '01:00',
+        end: '02:00',
+        sample: true,
+      );
+      const regThuDayMass = Liturgy(
+        id: 'reg-thu-08',
+        type: 'mass',
+        nameAr: 'قداس الخميس الصباحي',
+        nameEn: 'Morning Thursday Mass',
+        weekday: 4,
+        start: '08:00',
+        end: '09:30',
+        sample: false,
+      );
+
+      final ids = searchSite(
+        'الخميس',
+        SiteSearchInput(
+          now: now,
+          seasons: [activeSampleSeason, upcomingRealSeason],
+          liturgies: const [wedSampleVigil, wedRealPraise, thuRealMass, regThuSampleMass, regThuDayMass],
+        ),
+      ).expand((g) => g.items).map((r) => r.id).toList();
+
+      expect(ids, containsAll(['reg-thu-01', 'reg-thu-08']));
+    });
+
+    test('prior-day ended season real service still hides active sample overnight carryover at early morning search time', () {
+      final now = CairoTime.at(2027, 4, 15, 1 * 60 + 30); // Thursday 01:30
+      final activeSampleSeason = Season(
+        id: 'season-a',
+        key: 'season_a',
+        nameAr: 'نهضة أ',
+        nameEn: 'Season A',
+        startsAt: CairoTime.at(2027, 4, 14, 20 * 60),
+        endsAt: CairoTime.at(2027, 4, 16, 0),
+        replacesRegular: false,
+        active: true,
+      );
+      final endedRealSeason = Season(
+        id: 'season-b',
+        key: 'season_b',
+        nameAr: 'نهضة ب',
+        nameEn: 'Season B',
+        startsAt: CairoTime.at(2027, 4, 14, 22 * 60 + 30),
+        endsAt: CairoTime.at(2027, 4, 14, 23 * 60 + 45),
+        replacesRegular: false,
+        announceUpcoming: false,
+        active: true,
+      );
+      const wedSampleVigil = Liturgy(
+        id: 'samp-wed-vigil',
+        type: 'praise',
+        nameAr: 'سهرة عينة',
+        nameEn: 'Sample Vigil',
+        seasonKey: 'season_a',
+        weekday: 3,
+        start: '23:00',
+        end: '03:00',
+        sample: true,
+      );
+      const wedRealPraise = Liturgy(
+        id: 'real-wed-23',
+        type: 'praise',
+        nameAr: 'تسبحة فعلية',
+        nameEn: 'Real Wed Praise',
+        seasonKey: 'season_b',
+        weekday: 3,
+        start: '23:00',
+        end: '23:30',
+        sample: false,
+      );
+      const regThuSampleMass = Liturgy(
+        id: 'reg-thu-01',
+        type: 'mass',
+        nameAr: 'قداس الخميس المبكر',
+        nameEn: 'Early Thursday Mass',
+        weekday: 4,
+        start: '01:00',
+        end: '02:00',
+        sample: true,
+      );
+
+      final ids = searchSite(
+        'الخميس',
+        SiteSearchInput(
+          now: now,
+          seasons: [activeSampleSeason, endedRealSeason],
+          liturgies: const [wedSampleVigil, wedRealPraise, regThuSampleMass],
+        ),
+      ).expand((g) => g.items).map((r) => r.id).toList();
+
+      expect(ids, contains('reg-thu-01'));
+    });
   });
 }
 

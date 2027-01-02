@@ -808,38 +808,37 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   Widget _limitReachedBanner(BuildContext context, String caption, FeatureSettings features) {
     final pal = context.pal;
     final style = _outlinedActionStyle(context, hPad: 12);
-    return Container(
-      key: const Key('askQuotaExhaustedBanner'),
+    return SizedBox(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: pal.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: (pal.dark ? pal.controlBorder : pal.poster.goldBorder).withValues(alpha: 0.7)),
-      ),
-      child: Wrap(
-        alignment: WrapAlignment.center,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          Text(
-            caption,
-            key: const Key('askQuotaCaption'),
-            softWrap: true,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: pal.poster.parchmentInk, fontSize: 13, fontWeight: FontWeight.w600, height: 1.4),
-          ),
-          if (features.routeEnabled('/mass-schedule'))
-            _actionBtn(const Key('askQuotaMassScheduleButton'), style,
-                (Icons.access_time_filled_rounded, context.tr('massSchedule')), () => context.go('/mass-schedule')),
-          if (features.routeEnabled('/readings'))
-            _actionBtn(const Key('askQuotaReadingsButton'), style, (Icons.menu_book_rounded, context.tr('readings')),
-                () => context.go('/readings')),
-          if (features.routeEnabled('/contact'))
-            _actionBtn(const Key('askQuotaContactButton'), style, (Icons.mail_outline_rounded, context.tr('contact')),
-                () => context.go('/contact')),
-        ],
+      child: PosterSurfaceCard(
+        key: const Key('askQuotaExhaustedBanner'),
+        variant: PosterSurfaceVariant.parchment,
+        elevated: false,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            Text(
+              caption,
+              key: const Key('askQuotaCaption'),
+              softWrap: true,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: pal.poster.parchmentInk, fontSize: 13, fontWeight: FontWeight.w600, height: 1.4),
+            ),
+            if (features.routeEnabled('/mass-schedule'))
+              _actionBtn(const Key('askQuotaMassScheduleButton'), style,
+                  (Icons.access_time_filled_rounded, context.tr('massSchedule')), () => context.go('/mass-schedule')),
+            if (features.routeEnabled('/readings'))
+              _actionBtn(const Key('askQuotaReadingsButton'), style, (Icons.menu_book_rounded, context.tr('readings')),
+                  () => context.go('/readings')),
+            if (features.routeEnabled('/contact'))
+              _actionBtn(const Key('askQuotaContactButton'), style, (Icons.mail_outline_rounded, context.tr('contact')),
+                  () => context.go('/contact')),
+          ],
+        ),
       ),
     );
   }

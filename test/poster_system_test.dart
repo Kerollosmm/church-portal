@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/domain/occasion_theme.dart';
 import 'package:church_portal/ui/widgets/poster_system.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -217,6 +218,84 @@ void main() {
     });
   });
 
+  group('PosterFilterPill', () {
+    testWidgets('renders >= 48x48dp bounds, espresso/parchment tokens, optional icon, Semantics, and focus ring',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      var tapped = false;
+      try {
+        await tester.pumpWidget(_wrapPoster(
+          Wrap(
+            spacing: 8,
+            children: [
+              PosterFilterPill(
+                key: const Key('selectedPill'),
+                label: 'الكل',
+                selected: true,
+                onTap: () => tapped = true,
+              ),
+              const PosterFilterPill(
+                key: Key('unselectedPill'),
+                label: 'كورال',
+                icon: Icons.queue_music_rounded,
+                selected: false,
+              ),
+            ],
+          ),
+        ));
+
+        final selectedSize = tester.getSize(find.byKey(const Key('selectedPill')));
+        final unselectedSize = tester.getSize(find.byKey(const Key('unselectedPill')));
+        expect(selectedSize.width, greaterThanOrEqualTo(48));
+        expect(selectedSize.height, greaterThanOrEqualTo(48));
+        expect(unselectedSize.width, greaterThanOrEqualTo(48));
+        expect(unselectedSize.height, greaterThanOrEqualTo(48));
+
+        final selectedBox = tester
+            .widget<DecoratedBox>(
+              find.descendant(of: find.byKey(const Key('selectedPill')), matching: find.byType(DecoratedBox)).first,
+            )
+            .decoration as BoxDecoration;
+        final unselectedBox = tester
+            .widget<DecoratedBox>(
+              find.descendant(of: find.byKey(const Key('unselectedPill')), matching: find.byType(DecoratedBox)).first,
+            )
+            .decoration as BoxDecoration;
+        expect(selectedBox.color?.toARGB32(), PosterPalette.canonicalEspresso);
+        expect(unselectedBox.color?.toARGB32(), PosterPalette.canonicalParchment);
+        expect((selectedBox.border! as Border).top.color.toARGB32(), PosterPalette.canonicalGold);
+
+        final selectedSem = tester.getSemantics(find.byKey(const Key('selectedPill')));
+        final unselectedSem = tester.getSemantics(find.byKey(const Key('unselectedPill')));
+        expect(selectedSem.flagsCollection.isButton, isTrue);
+        expect(selectedSem.flagsCollection.isSelected.toBoolOrNull(), isTrue);
+        expect(unselectedSem.flagsCollection.isSelected.toBoolOrNull(), isFalse);
+        expect(selectedSem.label, 'الكل');
+        expect(unselectedSem.label, 'كورال');
+
+        expect(find.byType(FocusRingInkWell), findsNWidgets(2));
+        expect(find.byIcon(Icons.queue_music_rounded), findsOneWidget);
+        expect(find.byIcon(Icons.check), findsNothing);
+
+        // Verify keyboard focus paints the foreground focus ring border.
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        final fgRing = tester.widget<DecoratedBox>(
+          find.descendant(
+            of: find.byKey(const Key('selectedPill')),
+            matching: find.byWidgetPredicate((w) => w is DecoratedBox && w.position == DecorationPosition.foreground),
+          ),
+        );
+        expect((fgRing.decoration as BoxDecoration).border, isNotNull);
+
+        await tester.tap(find.byKey(const Key('selectedPill')));
+        expect(tapped, isTrue);
+      } finally {
+        semantics.dispose();
+      }
+    });
+  });
+
   group('PosterStateCard', () {
     testWidgets('.loading renders fixed-geometry skeleton and respects reduced motion', (tester) async {
       await tester.pumpWidget(_wrapPoster(
@@ -405,6 +484,8 @@ void main() {
               children: [
                 PosterDateTab(label: '2026-12-21', secondaryLabel: 'الإثنين', selected: true, onTap: () {}),
                 PosterDateTab(label: '2026-12-22', secondaryLabel: 'الثلاثاء', selected: false, onTap: () {}),
+                PosterFilterPill(label: 'الكل', selected: true, onTap: () {}),
+                PosterFilterPill(label: 'إعداد خدام الكنيسة', icon: Icons.school_rounded, selected: false, onTap: () {}),
               ],
             ),
             const SizedBox(height: Space.posterGap),

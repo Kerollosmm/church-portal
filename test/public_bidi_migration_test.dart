@@ -1,3 +1,4 @@
+import 'package:church_portal/core/launch.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/news_archive_service.dart';
@@ -182,6 +183,13 @@ void main() {
         ),
       ],
     );
+    final nativeShares = <({String title, String text, String? url})>[];
+    debugNativeShare = ({required String title, required String text, String? url}) async {
+      nativeShares.add((title: title, text: text, url: url));
+      return ShareOutcome.shared;
+    };
+    addTearDown(() => debugNativeShare = null);
+
     await tester.pumpWidget(_wrapAr(const NewsPage(), repo: repo));
     await tester.pumpAndSettle();
 
@@ -196,6 +204,15 @@ void main() {
         contains('\u206615\u2069 يونيو \u20662026\u2069'),
       ),
     );
+
+    final shareBtn = find.byKey(const ValueKey('newsShare-news-1'));
+    expect(tester.widget<IconButton>(find.descendant(of: shareBtn, matching: find.byType(IconButton))).tooltip,
+        contains('إعلان نهضة \u20662026\u2069'));
+    await tester.tap(shareBtn);
+    await tester.pump();
+    expect(nativeShares, hasLength(1));
+    expect(nativeShares.single.title, 'إعلان نهضة ٢٠٢٦');
+    expect(nativeShares.single.title, isNot(contains('\u2066')));
   });
 
   testWidgets('ItemDetailPage normalizes and isolates schedule, summary, details, note, and custom fields', (tester) async {
