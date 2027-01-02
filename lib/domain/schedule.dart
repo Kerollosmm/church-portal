@@ -198,22 +198,26 @@ List<_SeasonalCandidate> _collectSeasonalCandidatesIndexed(
   return candidates;
 }
 
+bool _additiveSeasonSupersedesOccurrence(
+  Season s,
+  List<LiturgyOccurrence> services,
+  LiturgyOccurrence o,
+) =>
+    switch (o.liturgy.type) {
+      'mass' => isSeasonActiveAt(s, o.start) &&
+          services.any((x) =>
+              _mayReplaceOccurrence(x, o) &&
+              (x.liturgy.replacesDay || (x.liturgy.type == 'mass' && _overlapsOccurrence(o, x)))),
+      'vespers' || 'praise' => services.any((x) => _mayReplaceOccurrence(x, o) && _overlapsOccurrence(o, x)),
+      _ => false,
+    };
+
 bool _isSupersededByAdditive(
   LiturgyOccurrence o,
   Map<Season, List<LiturgyOccurrence>> additive,
 ) {
   for (final MapEntry(key: s, value: services) in additive.entries) {
-    switch (o.liturgy.type) {
-      case 'mass':
-        if (isSeasonActiveAt(s, o.start) &&
-            services.any((x) =>
-                _mayReplaceOccurrence(x, o) &&
-                (x.liturgy.replacesDay || (x.liturgy.type == 'mass' && _overlapsOccurrence(o, x))))) {
-          return true;
-        }
-      case 'vespers' || 'praise':
-        if (services.any((x) => _mayReplaceOccurrence(x, o) && _overlapsOccurrence(o, x))) return true;
-    }
+    if (_additiveSeasonSupersedesOccurrence(s, services, o)) return true;
   }
   return false;
 }
@@ -336,7 +340,9 @@ List<_SeasonalCandidate> _filterCandidatesBySeasonPrecedence(
   ];
 }
 
-List<LiturgyOccurrence> _collectOvernightCarryoverIndexed(
+typedef _OvernightCarryover = ({List<LiturgyOccurrence> occurrences, List<_SeasonalCandidate> candidates});
+
+_OvernightCarryover _collectOvernightCarryoverIndexed(
   ScheduleIndex index,
   Iterable<Season> seasons,
   tz.TZDateTime dayStart,
@@ -356,26 +362,30 @@ List<LiturgyOccurrence> _collectOvernightCarryoverIndexed(
     for (final s in prevVisible)
       if (isSeasonActiveOnDay(s, prevDay)) s,
   ];
-  if (prevActive.isEmpty) return const [];
+  if (prevActive.isEmpty) return const (occurrences: [], candidates: []);
 
   if (priorDayCarryover != null &&
       priorDayCarryover.dayKey == tzDayKey(prevDay) &&
       _sameSeasonList(prevActive, priorDayCarryover.activeSeasons)) {
-    return [
-      for (final o in priorDayCarryover.seasonal)
-        if (o.end.isAfter(dayStart)) o,
-    ];
+    return (
+      occurrences: [
+        for (final o in priorDayCarryover.seasonal)
+          if (o.end.isAfter(dayStart)) o,
+      ],
+      candidates: const [],
+    );
   }
 
   final rawPrevCandidates = _collectSeasonalCandidatesIndexed(index, prevActive, prevDay, dayOffset - 1);
-  if (rawPrevCandidates.isEmpty) return const [];
+  if (rawPrevCandidates.isEmpty) return const (occurrences: [], candidates: []);
   final prevRealReplacing = _collectRealReplacingSeasonsForDay(rawPrevCandidates, prevDay);
   final prevCandidates = _filterCandidatesBySeasonPrecedence(rawPrevCandidates, prevRealReplacing);
   final prevRealIntervals = _realCandidateIntervals(prevCandidates);
-  return [
+  final kept = [
     for (final c in prevCandidates)
-      if (c.occ.end.isAfter(dayStart) && !(c.occ.liturgy.sample && prevRealIntervals.overlapsOccurrence(c.occ))) c.occ,
+      if (c.occ.end.isAfter(dayStart) && !(c.occ.liturgy.sample && prevRealIntervals.overlapsOccurrence(c.occ))) c,
   ];
+  return (occurrences: [for (final c in kept) c.occ], candidates: kept);
 }
 
 bool _isRegularSupersededIndexed(
@@ -397,9 +407,14 @@ bool _isRegularSupersededIndexed(
   return false;
 }
 
-/// Resolves one Cairo day using [index] and returns both the concrete
-/// occurrences and the day's [DaySeasonalCarryover] for consecutive-day reuse.
-DayOccurrencesWithCarryover occurrencesForDayWithCarryover({
+typedef _ResolvedDay = ({
+  DayOccurrencesWithCarryover result,
+  Set<Season> replacing,
+  Map<Season, List<LiturgyOccurrence>> additive,
+  List<_SeasonalCandidate> overnightCandidates,
+});
+
+_ResolvedDay _resolveDayOccurrences({
   required ScheduleIndex index,
   required Iterable<Season> seasons,
   required tz.TZDateTime day,
@@ -415,7 +430,7 @@ DayOccurrencesWithCarryover occurrencesForDayWithCarryover({
       if (isSeasonActiveOnDay(s, dayStart)) s,
   ];
   final rawCandidates = _collectSeasonalCandidatesIndexed(index, active, dayStart, dayOffset);
-  final overnightCarryover = _collectOvernightCarryoverIndexed(
+  final overnight = _collectOvernightCarryoverIndexed(
     index,
     seasons,
     dayStart,
@@ -444,27 +459,7 @@ DayOccurrencesWithCarryover occurrencesForDayWithCarryover({
     }
   }
 
-  final MergedTimeIntervals realCarryoverIntervals;
-  final MergedTimeIntervals allCarryoverIntervals;
-  if (overnightCarryover.isEmpty) {
-    realCarryoverIntervals = MergedTimeIntervals.empty;
-    allCarryoverIntervals = MergedTimeIntervals.empty;
-  } else {
-    var hasSampleCarryover = false;
-    for (final x in overnightCarryover) {
-      if (x.liturgy.sample) {
-        hasSampleCarryover = true;
-        break;
-      }
-    }
-    realCarryoverIntervals = MergedTimeIntervals.fromOccurrences(
-      [for (final x in overnightCarryover) if (!x.liturgy.sample) x],
-    );
-    allCarryoverIntervals = hasSampleCarryover
-        ? MergedTimeIntervals.fromOccurrences(overnightCarryover)
-        : realCarryoverIntervals;
-  }
-
+  final (realCarryoverIntervals, allCarryoverIntervals) = _carryoverIntervalSets(overnight.occurrences);
   final replacesFlags = index.regularReplacesDayFlagsOn(dayStart);
   final hasRealRegularReplacesDay = (replacesFlags & 2) != 0;
   final hasAnyRegularReplacesDay = (replacesFlags & 1) != 0;
@@ -487,8 +482,46 @@ DayOccurrencesWithCarryover occurrencesForDayWithCarryover({
             o,
   ];
   result.sort(compareOccurrences);
-  return DayOccurrencesWithCarryover(result, tzDayKey(dayStart), active, seasonal);
+  return (
+    result: DayOccurrencesWithCarryover(result, tzDayKey(dayStart), active, seasonal),
+    replacing: replacing,
+    additive: additive,
+    overnightCandidates: overnight.candidates,
+  );
 }
+
+(MergedTimeIntervals, MergedTimeIntervals) _carryoverIntervalSets(List<LiturgyOccurrence> overnightCarryover) {
+  if (overnightCarryover.isEmpty) return (MergedTimeIntervals.empty, MergedTimeIntervals.empty);
+  final hasSample = overnightCarryover.any((x) => x.liturgy.sample);
+  final realIntervals = MergedTimeIntervals.fromOccurrences(
+    [for (final x in overnightCarryover) if (!x.liturgy.sample) x],
+  );
+  final allIntervals = hasSample ? MergedTimeIntervals.fromOccurrences(overnightCarryover) : realIntervals;
+  return (realIntervals, allIntervals);
+}
+
+/// Resolves one Cairo day using [index] and returns both the concrete
+/// occurrences and the day's [DaySeasonalCarryover] for consecutive-day reuse.
+DayOccurrencesWithCarryover occurrencesForDayWithCarryover({
+  required ScheduleIndex index,
+  required Iterable<Season> seasons,
+  required tz.TZDateTime day,
+  required int dayOffset,
+  Set<String>? types,
+  DateTime? now,
+  bool includeUnannounced = false,
+  DaySeasonalCarryover? priorDayCarryover,
+}) =>
+    _resolveDayOccurrences(
+      index: index,
+      seasons: seasons,
+      day: day,
+      dayOffset: dayOffset,
+      types: types,
+      now: now,
+      includeUnannounced: includeUnannounced,
+      priorDayCarryover: priorDayCarryover,
+    ).result;
 
 /// Concrete occurrences for a Cairo day, honouring each season's exact time
 /// window: a seasonal service counts only if it starts inside its season's
@@ -601,34 +634,11 @@ List<Liturgy> regularSupersededOn({
   return regularSupersededFromOccurrences(idx, dayStart, occ);
 }
 
-bool _regularIdsDiffer(
-  List<LiturgyOccurrence> withoutSeasons,
-  List<LiturgyOccurrence> withSeasons,
+List<(tz.TZDateTime, int)> _collectSupersedingCheckDays(
+  List<Season> seasonList,
+  ScheduleIndex idx,
+  tz.TZDateTime today,
 ) {
-  if (withoutSeasons.isEmpty) return false;
-  final kept = <String>{for (final o in withSeasons) o.liturgy.id};
-  for (final o in withoutSeasons) {
-    if (o.liturgy.seasonKey == null && !kept.contains(o.liturgy.id)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/// Whether [seasons] supersede at least one regular weekly or dated service
-/// across the upcoming 7-day cycle from [now], any recently started days of an
-/// active season in the current week, or any upcoming dated seasonal service
-/// days inside [seasons]' windows.
-bool seasonsSupersedeRegularOccurrences({
-  required Iterable<Liturgy> liturgies,
-  required Iterable<Season> seasons,
-  required DateTime now,
-  ScheduleIndex? index,
-}) {
-  final seasonList = seasons.toList();
-  if (seasonList.isEmpty) return false;
-  final idx = index ?? ScheduleIndex(liturgies: liturgies, seasons: seasonList);
-  final today = CairoTime.startOfDay(CairoTime.fromInstant(now));
   final checkedDayKeys = <int>{};
   final checkDays = <(tz.TZDateTime, int)>[];
 
@@ -668,7 +678,49 @@ bool seasonsSupersedeRegularOccurrences({
       addDay(CairoTime.at(cal.year, cal.month, cal.day + 1), offset + 1);
     }
   }
+  return checkDays;
+}
 
+void _attributeSupersedingSeasons(
+  _ResolvedDay resolved,
+  LiturgyOccurrence regularOcc,
+  Set<Season> out,
+) {
+  for (final s in resolved.replacing) {
+    if (isSeasonActiveAt(s, regularOcc.start)) out.add(s);
+  }
+  for (final MapEntry(key: s, value: services) in resolved.additive.entries) {
+    if (_additiveSeasonSupersedesOccurrence(s, services, regularOcc)) out.add(s);
+  }
+  for (final c in resolved.overnightCandidates) {
+    final x = c.occ;
+    if (x.start.millisecondsSinceEpoch < x.end.millisecondsSinceEpoch &&
+        _mayReplaceOccurrence(x, regularOcc) &&
+        _overlapsOccurrence(regularOcc, x)) {
+      out.addAll(c.windows);
+    }
+  }
+}
+
+/// Returns the subset of [seasons] that supersede at least one regular weekly
+/// or dated service in the merged schedule across the upcoming 7-day cycle
+/// from [now], any recently started days of an active season in the current
+/// week, or any upcoming dated seasonal service days inside [seasons]' windows.
+Set<Season> seasonsSupersedingRegularOccurrences({
+  required Iterable<Liturgy> liturgies,
+  required Iterable<Season> seasons,
+  required DateTime now,
+  ScheduleIndex? index,
+}) {
+  final seasonList = seasons.toList();
+  if (seasonList.isEmpty) return const {};
+  final idx = index ?? ScheduleIndex(liturgies: liturgies, seasons: seasonList);
+  final checkDays = _collectSupersedingCheckDays(
+    seasonList,
+    idx,
+    CairoTime.startOfDay(CairoTime.fromInstant(now)),
+  );
+  final superseding = <Season>{};
   for (final (day, offset) in checkDays) {
     final base = occurrencesForDay(
       liturgies: liturgies,
@@ -679,18 +731,39 @@ bool seasonsSupersedeRegularOccurrences({
       index: idx,
     );
     if (base.isEmpty) continue;
-    final withSeasons = occurrencesForDay(
-      liturgies: liturgies,
+    final resolved = _resolveDayOccurrences(
+      index: idx,
       seasons: seasonList,
       day: day,
       dayOffset: offset,
       now: now,
-      index: idx,
     );
-    if (_regularIdsDiffer(base, withSeasons)) return true;
+    final kept = <String>{for (final o in resolved.result.occurrences) o.liturgy.id};
+    for (final o in base) {
+      if (o.liturgy.seasonKey == null && !kept.contains(o.liturgy.id)) {
+        _attributeSupersedingSeasons(resolved, o, superseding);
+      }
+    }
   }
-  return false;
+  return superseding;
 }
+
+/// Whether [seasons] supersede at least one regular weekly or dated service
+/// across the upcoming 7-day cycle from [now], any recently started days of an
+/// active season in the current week, or any upcoming dated seasonal service
+/// days inside [seasons]' windows.
+bool seasonsSupersedeRegularOccurrences({
+  required Iterable<Liturgy> liturgies,
+  required Iterable<Season> seasons,
+  required DateTime now,
+  ScheduleIndex? index,
+}) =>
+    seasonsSupersedingRegularOccurrences(
+      liturgies: liturgies,
+      seasons: seasons,
+      now: now,
+      index: index,
+    ).isNotEmpty;
 
 List<Season>? _resolveActiveMatchingSeasons(
   Liturgy replacing,

@@ -652,9 +652,30 @@ void main() {
           );
         }
 
-        // After settling, every visible section at this offset is rendered and subscribed at most once.
+        // After settling, every visible deferred section intersecting the viewport is activated and subscribed at most once.
         await tester.pumpAndSettle();
-        expect(allActivated.length, greaterThanOrEqualTo(2));
+        final viewportHeight = tester.view.physicalSize.height / tester.view.devicePixelRatio;
+        final visibleDeferredKeys = <String>[];
+        for (final element in find
+            .byWidgetPredicate(
+              (w) =>
+                  w is KeyedSubtree &&
+                  w.key is ValueKey<String> &&
+                  (w.key! as ValueKey<String>).value.startsWith('deferredHome-'),
+              skipOffstage: false,
+            )
+            .evaluate()) {
+          final box = element.findRenderObject();
+          if (box is! RenderBox || !box.hasSize || !box.attached || box.size.height <= 0) continue;
+          final top = box.localToGlobal(Offset.zero).dy;
+          final bottom = top + box.size.height;
+          if (top < viewportHeight && bottom > 0) {
+            final fullKey = (element.widget.key! as ValueKey<String>).value;
+            visibleDeferredKeys.add(fullKey.substring('deferredHome-'.length));
+          }
+        }
+        expect(visibleDeferredKeys.length, greaterThanOrEqualTo(2));
+        expect(allActivated, containsAll(visibleDeferredKeys));
         expect(repo.liturgiesCalls, lessThanOrEqualTo(1));
         expect(repo.alertsCalls, lessThanOrEqualTo(1));
         expect(repo.pagesCalls, lessThanOrEqualTo(1));

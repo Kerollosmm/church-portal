@@ -410,6 +410,8 @@ void _registerGridLayoutTests() {
     });
   });
 
+  testWidgets('AboutPage scrolls to and highlights priest ErrorState when highlightId is priests', _testPriestsErrorHighlight);
+
   for (final scale in const [1.0, 2.0]) {
     testWidgets('AboutPage at 390px Arabic RTL stacks in single column with zero overflow at ${(scale * 100).round()}% scale',
         (tester) async {
@@ -438,4 +440,44 @@ void _registerGridLayoutTests() {
 void main() {
   group('Preserved image-free placeholders', _registerFallbackTests);
   group('AboutPage equal-height grids and RTL responsiveness', _registerGridLayoutTests);
+}
+
+class _AboutErrorPriestsRepo extends _AboutTestRepo {
+  _AboutErrorPriestsRepo({
+    required super.testSettings,
+    required super.testMilestones,
+    required super.testSaints,
+  }) : super(testPriests: const []);
+
+  @override
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      collection == 'priests'
+          ? Stream<List<T>>.error(Exception('priests load failed'))
+          : super.watchCollection(collection, fromMap, sort: sort);
+}
+
+Future<void> _testPriestsErrorHighlight(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(400, 600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final many = _manyItemsRepo();
+  final errorRepo = _AboutErrorPriestsRepo(
+    testSettings: many.testSettings,
+    testMilestones: many.testMilestones,
+    testSaints: many.testSaints,
+  );
+  MediaCache.instance.clear();
+  await tester.pumpWidget(_wrapApp(const AboutPage(highlightId: 'priests'), repo: errorRepo));
+  await tester.pumpAndSettle();
+
+  final target = find.byKey(const Key('highlighted-target'));
+  expect(target, findsOneWidget);
+  expect(find.descendant(of: target, matching: find.byType(ErrorState)), findsOneWidget);
+  final rect = tester.getRect(target);
+  expect(rect.top < 600 && rect.bottom > 0, isTrue, reason: 'Expected priests ErrorState scrolled into view, got $rect');
 }

@@ -202,36 +202,67 @@ void _expectTextMinSize(WidgetTester tester, Finder finder) {
 }
 
 Future<void> _verifyAllPermissionStatesPosterCards(WidgetTester tester) async {
-  final scenarios = <String, _PageConfig>{
-    'inAppBrowser': _PageConfig(
-      installEnv: _StubInstallEnv(
-        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) Mobile/15E148 Telegram/10.9.1',
-        platform: 'iPhone',
+  final scenarios = <String, ({_PageConfig config, String statusText})>{
+    'inAppBrowser': (
+      config: _PageConfig(
+        installEnv: _StubInstallEnv(
+          userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) Mobile/15E148 Telegram/10.9.1',
+          platform: 'iPhone',
+        ),
       ),
+      statusText: notificationsPageStrings['notificationsInAppBrowser']![0],
     ),
-    'iosNeedsInstall': _PageConfig(
-      installEnv: _StubInstallEnv(
-        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1',
-        platform: 'iPhone',
-        isStandalone: false,
+    'iosNeedsInstall': (
+      config: _PageConfig(
+        installEnv: _StubInstallEnv(
+          userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1',
+          platform: 'iPhone',
+          isStandalone: false,
+        ),
       ),
+      statusText: notificationsPageStrings['notificationsIosNeedsInstallTitle']![0],
     ),
-    'iosTooOld': _PageConfig(
-      pushEnv: _StubPushEnv(isSupported: false),
-      installEnv: _StubInstallEnv(
-        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_3 like Mac OS X) AppleWebKit/605.1.15',
-        platform: 'iPhone',
-        isStandalone: true,
+    'iosTooOld': (
+      config: _PageConfig(
+        pushEnv: _StubPushEnv(isSupported: false),
+        installEnv: _StubInstallEnv(
+          userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_3 like Mac OS X) AppleWebKit/605.1.15',
+          platform: 'iPhone',
+          isStandalone: true,
+        ),
       ),
+      statusText: notificationsPageStrings['notificationsIosTooOld']![0],
     ),
-    'unsupported': _PageConfig(pushEnv: _StubPushEnv(isSupported: false)),
-    'denied': _PageConfig(pushEnv: _StubPushEnv(permission: 'denied')),
-    'defaultState': _PageConfig(pushEnv: _StubPushEnv(permission: 'default')),
-    'granted': _PageConfig(pushEnv: _StubPushEnv(permission: 'granted')),
+    'unsupported': (
+      config: _PageConfig(pushEnv: _StubPushEnv(isSupported: false)),
+      statusText: notificationsPageStrings['notificationsUnsupported']![0],
+    ),
+    'denied': (
+      config: _PageConfig(pushEnv: _StubPushEnv(permission: 'denied')),
+      statusText: notificationsPageStrings['notificationsBlockedTitle']![0],
+    ),
+    'defaultState': (
+      config: _PageConfig(pushEnv: _StubPushEnv(permission: 'default')),
+      statusText: notificationsPageStrings['notificationsAllowPromptTitle']![0],
+    ),
+    'granted': (
+      config: _PageConfig(pushEnv: _StubPushEnv(permission: 'granted')),
+      statusText: notificationsPageStrings['notificationsEnabledChip']![0],
+    ),
   };
 
   for (final entry in scenarios.entries) {
-    await _pumpPage(tester, entry.value);
+    await _pumpPage(tester, entry.value.config);
+    final statusTextFinder = find.text(entry.value.statusText);
+    expect(statusTextFinder, findsOneWidget, reason: 'Status text missing for ${entry.key}');
+    final statusCardFinder = find.ancestor(of: statusTextFinder, matching: find.byType(PosterSurfaceCard));
+    expect(statusCardFinder, findsOneWidget, reason: 'Status card must use PosterSurfaceCard for ${entry.key}');
+    expect(
+      tester.widget<PosterSurfaceCard>(statusCardFinder).radius,
+      kPosterRadius,
+      reason: 'Status card radius mismatch for ${entry.key}',
+    );
+
     final cards = tester.widgetList<PosterSurfaceCard>(find.byType(PosterSurfaceCard)).toList();
     expect(
       (cards.length >= 3, cards.every((c) => c.radius == kPosterRadius), find.byType(BackdropFilter).evaluate().isEmpty),

@@ -434,7 +434,10 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
   }
 
   @override
-  Widget build(BuildContext context) => _active ? widget.builder(context) : widget.placeholder;
+  Widget build(BuildContext context) => KeyedSubtree(
+        key: ValueKey('deferredHome-${widget.storageKey}'),
+        child: _active ? widget.builder(context) : widget.placeholder,
+      );
 }
 
 class _DeferredTopEvent extends StatelessWidget {

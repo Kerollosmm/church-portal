@@ -754,6 +754,70 @@ Future<void> _testTwoSeasonSampleHiddenByRealNoContradiction(WidgetTester tester
   expect(find.byKey(const ValueKey('additiveSeasonExceptionNote-season-a')), findsNothing);
   expect(find.byKey(const ValueKey('additiveSeasonNote-season-b')), findsOneWidget);
   expect(find.byKey(const ValueKey('additiveSeasonExceptionNote-season-b')), findsNothing);
+
+  await _verifyThreeSeasonMergedExceptionNotes(
+    tester,
+    now: now,
+    seasonA: seasonA,
+    seasonB: seasonB,
+    baseLiturgies: const [sampleMassA, sampleEveningA, realOtherB, regSampleMon],
+  );
+}
+
+Future<void> _verifyThreeSeasonMergedExceptionNotes(
+  WidgetTester tester, {
+  required DateTime now,
+  required Season seasonA,
+  required Season seasonB,
+  required List<Liturgy> baseLiturgies,
+}) async {
+  final seasonC = Season(
+    id: 'season-c',
+    key: 'season_c',
+    nameAr: 'موسم ج',
+    nameEn: 'Season C',
+    startsAt: CairoTime.at(2027, 4, 12),
+    endsAt: CairoTime.at(2027, 4, 18),
+    replacesRegular: false,
+    active: true,
+  );
+  const realMassC = Liturgy(
+    id: 'seas-c-real',
+    type: 'mass',
+    nameAr: 'قداس ج حقيقي',
+    nameEn: 'Real C Mass',
+    seasonKey: 'season_c',
+    weekday: 3,
+    start: '07:00',
+    end: '09:00',
+    sample: false,
+  );
+  const regWedMass = Liturgy(
+    id: 'reg-wed-mass',
+    type: 'mass',
+    nameAr: 'قداس الأربعاء المعتاد',
+    nameEn: 'Regular Wednesday Mass',
+    weekday: 3,
+    start: '07:00',
+    end: '09:00',
+    sample: false,
+  );
+
+  await _pumpPage(
+    tester,
+    liturgies: [...baseLiturgies, realMassC, regWedMass],
+    seasons: [seasonA, seasonB, seasonC],
+    now: now,
+  );
+
+  expect(find.byKey(const Key('regularScheduleExceptedHint')), findsOneWidget);
+  expect(find.byKey(const Key('regularScheduleContinuesHint')), findsNothing);
+  expect(find.byKey(const ValueKey('additiveSeasonNote-season-a')), findsOneWidget);
+  expect(find.byKey(const ValueKey('additiveSeasonExceptionNote-season-a')), findsNothing);
+  expect(find.byKey(const ValueKey('additiveSeasonNote-season-b')), findsOneWidget);
+  expect(find.byKey(const ValueKey('additiveSeasonExceptionNote-season-b')), findsNothing);
+  expect(find.byKey(const ValueKey('additiveSeasonExceptionNote-season-c')), findsOneWidget);
+  expect(find.byKey(const ValueKey('additiveSeasonNote-season-c')), findsNothing);
 }
 
 Future<void> _testAdditiveReplacesDayBroadEnglishNotices(WidgetTester tester) async {

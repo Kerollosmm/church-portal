@@ -296,6 +296,14 @@ class _AboutPageState extends ConsumerState<AboutPage> {
     );
   }
 
+  Widget _priestsTargetSliver(Widget child) => SliverToBoxAdapter(
+        child: HighlightTarget(
+          key: _priestsKey,
+          highlighted: widget.highlightId == 'priests',
+          child: child,
+        ),
+      );
+
   List<Widget> _buildPriestsSlivers(
     BuildContext context,
     FeatureSettings f,
@@ -304,48 +312,37 @@ class _AboutPageState extends ConsumerState<AboutPage> {
   ) {
     final showServing = f.enabled(Sections.priests);
     final showDeparted = f.enabled(Sections.departedPriests);
-    return asyncSlivers<List<Priest>>(
-      value: ref.watch(priestsProvider),
-      linked: linked,
-      onRetry: () => ref.invalidate(priestsProvider),
-      data: (rawPriests) {
-        final priests = rawPriests.where((p) => !isTestOrDraftPriest(p)).toList();
-        final serving = showServing ? priests.where((p) => !p.departed).toList() : <Priest>[];
-        final departed = showDeparted ? priests.where((p) => p.departed).toList() : <Priest>[];
-        if (serving.isEmpty && departed.isEmpty && linked.waiting) {
-          return const [SliverToBoxAdapter(child: SkeletonList(count: 2))];
-        }
-        final showServingBlock = showServing && (serving.isNotEmpty || (!linked.hasPages && !linked.waiting));
-        final departedTitle = SectionTitle(context.tr('departedPriests'), icon: Icons.local_florist_rounded);
-        return [
-          if (showServingBlock) ...[
-            SliverToBoxAdapter(
-              child: HighlightTarget(
-                key: _priestsKey,
-                highlighted: widget.highlightId == 'priests',
-                child: SectionTitle(context.tr('priests'), icon: Icons.person_rounded),
-              ),
-            ),
-            if (serving.isEmpty)
-              const SliverToBoxAdapter(child: EmptyState())
-            else
-              _buildPriestGrid(serving, maxWidth),
-          ],
-          if (departed.isNotEmpty) ...[
-            SliverToBoxAdapter(
-              child: showServingBlock
-                  ? departedTitle
-                  : HighlightTarget(
-                      key: _priestsKey,
-                      highlighted: widget.highlightId == 'priests',
-                      child: departedTitle,
-                    ),
-            ),
-            _buildPriestGrid(departed, maxWidth),
-          ],
-        ];
-      },
-    );
+    return ref.watch(priestsProvider).when(
+          skipLoadingOnReload: true,
+          loading: () => [_priestsTargetSliver(const SkeletonList())],
+          error: (_, _) => [_priestsTargetSliver(ErrorState(onRetry: () => ref.invalidate(priestsProvider)))],
+          data: (rawPriests) {
+            final priests = rawPriests.where((p) => !isTestOrDraftPriest(p)).toList();
+            final serving = showServing ? priests.where((p) => !p.departed).toList() : <Priest>[];
+            final departed = showDeparted ? priests.where((p) => p.departed).toList() : <Priest>[];
+            if (serving.isEmpty && departed.isEmpty && linked.waiting) {
+              return [_priestsTargetSliver(const SkeletonList(count: 2))];
+            }
+            final showServingBlock = showServing && (serving.isNotEmpty || (!linked.hasPages && !linked.waiting));
+            final departedTitle = SectionTitle(context.tr('departedPriests'), icon: Icons.local_florist_rounded);
+            return [
+              if (showServingBlock) ...[
+                _priestsTargetSliver(SectionTitle(context.tr('priests'), icon: Icons.person_rounded)),
+                if (serving.isEmpty)
+                  const SliverToBoxAdapter(child: EmptyState())
+                else
+                  _buildPriestGrid(serving, maxWidth),
+              ],
+              if (departed.isNotEmpty) ...[
+                if (showServingBlock)
+                  SliverToBoxAdapter(child: departedTitle)
+                else
+                  _priestsTargetSliver(departedTitle),
+                _buildPriestGrid(departed, maxWidth),
+              ],
+            ];
+          },
+        );
   }
 
   @override

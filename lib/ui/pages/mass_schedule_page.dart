@@ -643,9 +643,10 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     );
     final combinedMode = classifyActiveSeasonsMode(activeNow);
     final isPureAdditive = combinedMode == SeasonMode.additive;
-    final activeHasExceptions = isPureAdditive &&
-        revivals.isNotEmpty &&
-        seasonsSupersedeRegularOccurrences(liturgies: all, seasons: activeNow, now: now, index: scheduleIndex);
+    final supersedingSeasons = isPureAdditive && revivals.isNotEmpty
+        ? seasonsSupersedingRegularOccurrences(liturgies: all, seasons: activeNow, now: now, index: scheduleIndex)
+        : const <Season>{};
+    final activeHasExceptions = supersedingSeasons.isNotEmpty;
     final showWeekday = _tab == ScheduleTab.all || _tab == ScheduleTab.other;
     // Regular services a season supersedes today: the same function as the
     // home card, so the tab marks them «لا يُقام اليوم» (ADR-050).
@@ -703,13 +704,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
                     ),
                   ),
                 if (isPureAdditive && classifySeasonMode(e.key) == SeasonMode.additive)
-                  if (activeHasExceptions &&
-                      seasonsSupersedeRegularOccurrences(
-                        liturgies: all,
-                        seasons: [e.key],
-                        now: now,
-                        index: scheduleIndex,
-                      ))
+                  if (supersedingSeasons.contains(e.key))
                     Padding(
                       key: ValueKey('additiveSeasonExceptionNote-${e.key.id}'),
                       padding: const EdgeInsets.only(bottom: Space.s),
