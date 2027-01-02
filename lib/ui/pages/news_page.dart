@@ -13,6 +13,7 @@ import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart' show isInternalAppLink, resolvePublicLink;
 import '../../domain/features.dart';
 import '../../domain/models.dart';
+import '../../domain/rules.dart';
 import '../../domain/share.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
@@ -292,7 +293,11 @@ class _NewsPageState extends ConsumerState<NewsPage> {
   Widget build(BuildContext context) {
     registerStrings(newsPageStrings);
     final features = ref.watch(featuresProvider);
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
+    ref.watch(nowProvider.select((n) => (
+          hasValue: n.hasValue,
+          key: alertsScheduleStateKey(_items, n.value ?? DateTime.now()),
+        )));
+    final now = ref.read(nowProvider).value ?? DateTime.now();
     final parishName = shareParishName(context, ref.watch(settingsProvider.select((s) => s.value)));
     return PageBody(
       header: PageHeader(

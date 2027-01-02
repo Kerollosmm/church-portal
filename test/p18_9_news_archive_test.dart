@@ -16,11 +16,13 @@ import 'package:church_portal/domain/bidi.dart' show isolateWesternNumeralsInTex
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/image_style.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/rules.dart' show alertsScheduleStateKey;
 import 'package:church_portal/domain/time_format.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/news_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:church_portal/ui/widgets/cards.dart';
+import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/feature_gate.dart';
 import 'package:church_portal/ui/widgets/poster_system.dart';
 
@@ -281,6 +283,21 @@ Widget _wrapPage({
     ),
   );
 }
+
+Widget _wrapClockNewsPage(ContentRepository repo, Stream<DateTime> nowStream) => ProviderScope(
+      overrides: [
+        repositoryProvider.overrideWithValue(repo),
+        connectivityProvider.overrideWith((_) => Stream.value(true)),
+        nowProvider.overrideWith((_) => nowStream),
+      ],
+      child: MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        theme: buildTheme(const Locale('en')),
+        home: const Scaffold(body: NewsPage()),
+      ),
+    );
 
 void main() {
   final now = DateTime.utc(2026, 12, 16, 12);
@@ -676,6 +693,188 @@ void main() {
         });
       }
     }
+
+    testWidgets('skips rebuilds on idle 30s ticks and updates across startsAt and endsAt boundaries', (tester) async {
+      final ctrl = StreamController<DateTime>.broadcast();
+      addTearDown(ctrl.close);
+      final t0 = DateTime.utc(2026, 12, 16, 12, 0);
+      final repo = _PagedNewsRepo(
+        onFetch: (_, _) async => NewsArchivePage(
+          items: [
+            _makeAlert('upcoming', startsAt: t0.add(const Duration(minutes: 5)), endsAt: t0.add(const Duration(minutes: 10))),
+            _makeAlert('expiring', endsAt: t0.add(const Duration(minutes: 2)), updatedAt: t0),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(_wrapClockNewsPage(repo, ctrl.stream));
+      ctrl.add(t0);
+      await tester.pumpAndSettle();
+      final headerAtT0 = tester.widget<PageHeader>(find.byType(PageHeader));
+      final upcomingBefore = find.descendant(of: find.byKey(const Key('newsCard-upcoming')), matching: find.text('Upcoming')).evaluate().length;
+
+      ctrl.add(t0.add(const Duration(seconds: 30)));
+      await tester.pump();
+      ctrl.add(t0.add(const Duration(seconds: 60)));
+      await tester.pump();
+      final sameHeaderAfterIdle = identical(headerAtT0, tester.widget<PageHeader>(find.byType(PageHeader)));
+
+      ctrl.add(t0.add(const Duration(minutes: 2, seconds: 1)));
+      await tester.pumpAndSettle();
+      final rebuiltAfterExpiry = !identical(headerAtT0, tester.widget<PageHeader>(find.byType(PageHeader)));
+      final expiringNowPast = find.descendant(of: find.byKey(const Key('newsCard-expiring')), matching: find.text('Past')).evaluate().length;
+
+      await tester.tap(find.byKey(const Key('newsFilter-active')));
+      await tester.pumpAndSettle();
+      final activeFilterCards = (
+        upcoming: find.byKey(const Key('newsCard-upcoming')).evaluate().length,
+        expiring: find.byKey(const Key('newsCard-expiring')).evaluate().length,
+      );
+
+      await tester.tap(find.byKey(const Key('newsFilter-past')));
+      await tester.pumpAndSettle();
+      final pastFilterExpiring = find.byKey(const Key('newsCard-expiring')).evaluate().length;
+
+      await tester.tap(find.byKey(const Key('newsFilter-all')));
+      await tester.pumpAndSettle();
+      ctrl.add(t0.add(const Duration(minutes: 5)));
+      await tester.pumpAndSettle();
+      final upcomingNowActive = find.descendant(of: find.byKey(const Key('newsCard-upcoming')), matching: find.text('Active')).evaluate().length;
+
+      expect({
+        'upcomingBefore': upcomingBefore,
+        'sameHeaderAfterIdle': sameHeaderAfterIdle,
+        'rebuiltAfterExpiry': rebuiltAfterExpiry,
+        'expiringNowPast': expiringNowPast,
+        'activeFilterCards': activeFilterCards,
+        'pastFilterExpiring': pastFilterExpiring,
+        'upcomingNowActive': upcomingNowActive,
+      }, {
+        'upcomingBefore': 1,
+        'sameHeaderAfterIdle': true,
+        'rebuiltAfterExpiry': true,
+        'expiringNowPast': 1,
+        'activeFilterCards': (upcoming: 1, expiring: 0),
+        'pastFilterExpiring': 1,
+        'upcomingNowActive': 1,
+      });
+    });
+
+    testWidgets('Load more classifies scheduled alerts against latest now and rebuilds on their boundaries', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final ctrl = StreamController<DateTime>.broadcast();
+      addTearDown(ctrl.close);
+      final t0 = DateTime.utc(2026, 12, 16, 12, 0);
+      final repo = _PagedNewsRepo(
+        onFetch: (_, startAfter) async => startAfter == null
+            ? NewsArchivePage(items: [_makeAlert('p1', updatedAt: t0)], lastDoc: 'cursor-1', hasMore: true)
+            : NewsArchivePage(
+                items: [_makeAlert('p2', startsAt: t0.add(const Duration(minutes: 1)), endsAt: t0.add(const Duration(minutes: 3)))],
+              ),
+      );
+
+      await tester.pumpWidget(_wrapClockNewsPage(repo, ctrl.stream));
+      ctrl.add(t0);
+      await tester.pumpAndSettle();
+      final headerPage1 = tester.widget<PageHeader>(find.byType(PageHeader));
+
+      ctrl.add(t0.add(const Duration(minutes: 1, seconds: 30)));
+      await tester.pump();
+      final sameHeaderBeforeLoadMore = identical(headerPage1, tester.widget<PageHeader>(find.byType(PageHeader)));
+
+      await tester.scrollUntilVisible(find.byKey(const Key('newsLoadMoreButton')), 200);
+      await tester.ensureVisible(find.byKey(const Key('newsLoadMoreButton')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('newsLoadMoreButton')));
+      await tester.pumpAndSettle();
+
+      final headerAfterLoadMore = tester.widget<PageHeader>(find.byType(PageHeader));
+      final p2ActiveOnLoad = find.descendant(of: find.byKey(const Key('newsCard-p2')), matching: find.text('Active')).evaluate().length;
+
+      ctrl.add(t0.add(const Duration(minutes: 2)));
+      await tester.pump();
+      final sameHeaderAfterP2Idle = identical(headerAfterLoadMore, tester.widget<PageHeader>(find.byType(PageHeader)));
+
+      ctrl.add(t0.add(const Duration(minutes: 3, seconds: 1)));
+      await tester.pumpAndSettle();
+      final rebuiltAfterP2Ends = !identical(headerAfterLoadMore, tester.widget<PageHeader>(find.byType(PageHeader)));
+      final p2PastAfterEndsAt = find.descendant(of: find.byKey(const Key('newsCard-p2')), matching: find.text('Past')).evaluate().length;
+
+      expect({
+        'sameHeaderBeforeLoadMore': sameHeaderBeforeLoadMore,
+        'p2ActiveOnLoad': p2ActiveOnLoad,
+        'sameHeaderAfterP2Idle': sameHeaderAfterP2Idle,
+        'rebuiltAfterP2Ends': rebuiltAfterP2Ends,
+        'p2PastAfterEndsAt': p2PastAfterEndsAt,
+      }, {
+        'sameHeaderBeforeLoadMore': true,
+        'p2ActiveOnLoad': 1,
+        'sameHeaderAfterP2Idle': true,
+        'rebuiltAfterP2Ends': true,
+        'p2PastAfterEndsAt': 1,
+      });
+    });
+
+    testWidgets('keeps alert active at exact endsAt equality and rebuilds to past on endsAt + 30s', (tester) async {
+      final ctrl = StreamController<DateTime>.broadcast();
+      addTearDown(ctrl.close);
+      final endsAt = DateTime.utc(2026, 12, 16, 12, 5);
+      final before = endsAt.subtract(const Duration(seconds: 30));
+      final after = endsAt.add(const Duration(seconds: 30));
+      final alert = _makeAlert('boundary', endsAt: endsAt, updatedAt: before);
+      final keyBefore = alertsScheduleStateKey([alert], before);
+      final keyAtEquality = alertsScheduleStateKey([alert], endsAt);
+      final keyAfter = alertsScheduleStateKey([alert], after);
+      final repo = _PagedNewsRepo(onFetch: (_, _) async => NewsArchivePage(items: [alert]));
+
+      await tester.pumpWidget(_wrapClockNewsPage(repo, ctrl.stream));
+      ctrl.add(before);
+      await tester.pumpAndSettle();
+      final headerBefore = tester.widget<PageHeader>(find.byType(PageHeader));
+      final activeBefore = find.descendant(of: find.byKey(const Key('newsCard-boundary')), matching: find.text('Active')).evaluate().length;
+
+      ctrl.add(endsAt);
+      await tester.pump();
+      final sameHeaderAtEquality = identical(headerBefore, tester.widget<PageHeader>(find.byType(PageHeader)));
+      final activeAtEquality = find.descendant(of: find.byKey(const Key('newsCard-boundary')), matching: find.text('Active')).evaluate().length;
+
+      ctrl.add(after);
+      await tester.pumpAndSettle();
+      final rebuiltAfterExpiry = !identical(headerBefore, tester.widget<PageHeader>(find.byType(PageHeader)));
+      final pastAfterExpiry = find.descendant(of: find.byKey(const Key('newsCard-boundary')), matching: find.text('Past')).evaluate().length;
+
+      await tester.tap(find.byKey(const Key('newsFilter-active')));
+      await tester.pumpAndSettle();
+      final activeFilterAfterExpiry = find.byKey(const Key('newsCard-boundary')).evaluate().length;
+
+      await tester.tap(find.byKey(const Key('newsFilter-past')));
+      await tester.pumpAndSettle();
+      final pastFilterAfterExpiry = find.byKey(const Key('newsCard-boundary')).evaluate().length;
+
+      expect({
+        'keyUnchangedAtEquality': keyBefore == keyAtEquality,
+        'keyChangedAfterExpiry': keyAfter != keyAtEquality,
+        'activeBefore': activeBefore,
+        'sameHeaderAtEquality': sameHeaderAtEquality,
+        'activeAtEquality': activeAtEquality,
+        'rebuiltAfterExpiry': rebuiltAfterExpiry,
+        'pastAfterExpiry': pastAfterExpiry,
+        'activeFilterAfterExpiry': activeFilterAfterExpiry,
+        'pastFilterAfterExpiry': pastFilterAfterExpiry,
+      }, {
+        'keyUnchangedAtEquality': true,
+        'keyChangedAfterExpiry': true,
+        'activeBefore': 1,
+        'sameHeaderAtEquality': true,
+        'activeAtEquality': 1,
+        'rebuiltAfterExpiry': true,
+        'pastAfterExpiry': 1,
+        'activeFilterAfterExpiry': 0,
+        'pastFilterAfterExpiry': 1,
+      });
+    });
   });
 
   _registerPosterCardAndBidiTests(now);
