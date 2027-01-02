@@ -43,6 +43,32 @@ Widget _wrapPoster(
   );
 }
 
+class _StatefulProbe extends StatefulWidget {
+  const _StatefulProbe();
+
+  @override
+  State<_StatefulProbe> createState() => _StatefulProbeState();
+}
+
+class _StatefulProbeState extends State<_StatefulProbe> {
+  final FocusNode focusNode = FocusNode();
+  int count = 0;
+
+  void setCount(int value) => setState(() => count = value);
+
+  @override
+  void dispose() {
+    focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+        focusNode: focusNode,
+        child: Text('count:$count'),
+      );
+}
+
 void main() {
   group('PosterSurfaceCard', () {
     testWidgets('supports parchment and translucent espresso (~92% alpha) with 18px radius and 1px gold border',
@@ -243,6 +269,40 @@ void main() {
         ),
       ));
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('preserves child state and focus when reduced motion toggles on a mounted interactive card',
+        (tester) async {
+      Widget buildTree({required bool disableAnimations}) => _wrapPoster(
+            PosterSurfaceCard(
+              key: const Key('motionToggleCard'),
+              onTap: () {},
+              child: const _StatefulProbe(),
+            ),
+            media: MediaQueryData(disableAnimations: disableAnimations),
+          );
+
+      final card = find.byKey(const Key('motionToggleCard'));
+      await tester.pumpWidget(buildTree(disableAnimations: false));
+      expect(find.descendant(of: card, matching: find.byType(AnimatedContainer)), findsOneWidget);
+
+      final probeState = tester.state<_StatefulProbeState>(find.byType(_StatefulProbe));
+      probeState.setCount(3);
+      probeState.focusNode.requestFocus();
+      await tester.pump();
+      expect(find.text('count:3'), findsOneWidget);
+      expect(probeState.focusNode.hasFocus, isTrue);
+
+      await tester.pumpWidget(buildTree(disableAnimations: true));
+      expect(find.descendant(of: card, matching: find.byType(AnimatedContainer)), findsNothing);
+      expect(find.descendant(of: card, matching: find.byType(Container)), findsOneWidget);
+      expect(identical(tester.state<_StatefulProbeState>(find.byType(_StatefulProbe)), probeState), isTrue);
+      expect((probeState.count, probeState.focusNode.hasFocus), (3, true));
+
+      await tester.pumpWidget(buildTree(disableAnimations: false));
+      expect(find.descendant(of: card, matching: find.byType(AnimatedContainer)), findsOneWidget);
+      expect(identical(tester.state<_StatefulProbeState>(find.byType(_StatefulProbe)), probeState), isTrue);
+      expect((probeState.count, probeState.focusNode.hasFocus), (3, true));
     });
   });
 

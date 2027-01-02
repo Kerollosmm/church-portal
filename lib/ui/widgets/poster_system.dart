@@ -160,6 +160,7 @@ class PosterSurfaceCard extends StatefulWidget {
 class _PosterSurfaceCardState extends State<PosterSurfaceCard> {
   static const Duration _hoverDuration = Duration(milliseconds: 150);
 
+  final GlobalKey _contentKey = GlobalKey();
   bool _hovered = false;
 
   @override
@@ -298,6 +299,7 @@ class _PosterSurfaceCardState extends State<PosterSurfaceCard> {
     );
 
     final paintedContent = CustomPaint(
+      key: _contentKey,
       foregroundPainter: _PosterCardEdgePainter(
         topGlowColor: isEspresso ? poster.gold : poster.mist,
         goldColor: poster.gold,
