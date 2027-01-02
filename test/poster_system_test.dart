@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/domain/occasion_theme.dart';
 import 'package:church_portal/ui/widgets/poster_system.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/rendering.dart' show RenderCustomPaint, RenderStack;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -141,6 +143,106 @@ void main() {
       expect(size.height, greaterThanOrEqualTo(48));
       await tester.tap(find.byKey(const Key('tappableCard')));
       expect(tapped, isTrue);
+    });
+
+    testWidgets('static and reduced-motion cards use plain Container and single CustomPaint overlay (no AnimatedContainer or Stack)',
+        (tester) async {
+      await tester.pumpWidget(_wrapPoster(
+        const PosterSurfaceCard(
+          key: Key('staticCard'),
+          child: Text('بطاقة ثابتة'),
+        ),
+      ));
+
+      final staticCard = find.byKey(const Key('staticCard'));
+      final staticPainter = find.descendant(
+        of: staticCard,
+        matching: find.byWidgetPredicate((w) => w is CustomPaint && w.foregroundPainter != null),
+      );
+      expect(find.descendant(of: staticCard, matching: find.byType(AnimatedContainer)), findsNothing);
+      expect(find.descendant(of: staticCard, matching: find.byType(Stack)), findsNothing);
+      expect(find.descendant(of: staticCard, matching: find.byType(Container)), findsOneWidget);
+      expect(staticPainter, findsOneWidget);
+      expect(tester.renderObject(staticPainter), isA<RenderCustomPaint>());
+
+      var renderStacks = 0;
+      var renderCustomPaints = 0;
+      void walk(RenderObject ro) {
+        if (ro is RenderStack) renderStacks++;
+        if (ro is RenderCustomPaint) renderCustomPaints++;
+        ro.visitChildren(walk);
+      }
+
+      walk(tester.renderObject(staticCard));
+      expect((renderStacks, renderCustomPaints), (0, 1));
+
+      await tester.pumpWidget(_wrapPoster(
+        PosterSurfaceCard(
+          key: const Key('reducedMotionCard'),
+          onTap: () {},
+          child: const Text('حركة مخفضة'),
+        ),
+        media: const MediaQueryData(disableAnimations: true),
+      ));
+
+      final reducedCard = find.byKey(const Key('reducedMotionCard'));
+      expect(find.descendant(of: reducedCard, matching: find.byType(AnimatedContainer)), findsNothing);
+      expect(find.descendant(of: reducedCard, matching: find.byType(Stack)), findsNothing);
+      expect(find.descendant(of: reducedCard, matching: find.byType(Container)), findsOneWidget);
+    });
+
+    testWidgets('interactive card mounts AnimatedContainer without Stack, preserves hover transitions, and handles dynamic onTap or empty size',
+        (tester) async {
+      await tester.pumpWidget(_wrapPoster(
+        PosterSurfaceCard(
+          key: const Key('interactiveCard'),
+          elevated: false,
+          onTap: () {},
+          child: const Text('بطاقة تفاعلية'),
+        ),
+      ));
+
+      final card = find.byKey(const Key('interactiveCard'));
+      expect(find.descendant(of: card, matching: find.byType(AnimatedContainer)), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.byType(Stack)), findsNothing);
+
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: Offset.zero);
+      addTearDown(gesture.removePointer);
+      await gesture.moveTo(tester.getCenter(card));
+      await tester.pumpAndSettle();
+
+      final hoveredDec = tester
+          .widget<Container>(find.descendant(of: card, matching: find.byType(Container)).first)
+          .decoration! as BoxDecoration;
+      expect((hoveredDec.border! as Border).top.color.a, closeTo(0.72, 0.01));
+      expect(hoveredDec.boxShadow, isNotNull);
+
+      // Toggling onTap -> null swaps back to plain Container and resets hover state.
+      await tester.pumpWidget(_wrapPoster(
+        const PosterSurfaceCard(
+          key: Key('interactiveCard'),
+          elevated: false,
+          child: Text('بطاقة تفاعلية'),
+        ),
+      ));
+      expect(find.descendant(of: card, matching: find.byType(AnimatedContainer)), findsNothing);
+      final resetDec = tester
+          .widget<Container>(find.descendant(of: card, matching: find.byType(Container)).first)
+          .decoration! as BoxDecoration;
+      expect((resetDec.border! as Border).top.color.a, closeTo(0.32, 0.01));
+      expect(resetDec.boxShadow, isNull);
+
+      // Degenerate zero-size card paints safely without throwing.
+      await tester.pumpWidget(_wrapPoster(
+        const SizedBox.shrink(
+          child: PosterSurfaceCard(
+            padding: EdgeInsets.zero,
+            child: SizedBox.shrink(),
+          ),
+        ),
+      ));
+      expect(tester.takeException(), isNull);
     });
   });
 
