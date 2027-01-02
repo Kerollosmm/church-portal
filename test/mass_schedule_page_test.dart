@@ -875,7 +875,7 @@ Future<void> _testWeeklyVirtualizationAndDayParam(WidgetTester tester) async {
   expect(find.byKey(const ValueKey('liturgy-wk-49')), findsOneWidget);
 }
 
-({List<Season> seasons, List<Liturgy> liturgies}) _seasonalNotHeldFixture() => (
+({List<Season> seasons, List<Liturgy> liturgies}) _seasonalNotHeldFixture({DateTime? lentEndsAt}) => (
       seasons: [
         Season(
           id: 'lent',
@@ -883,7 +883,7 @@ Future<void> _testWeeklyVirtualizationAndDayParam(WidgetTester tester) async {
           nameAr: 'الصوم الكبير',
           nameEn: 'Great Lent',
           startsAt: CairoTime.at(2027, 3, 1),
-          endsAt: CairoTime.at(2027, 4, 20),
+          endsAt: lentEndsAt ?? CairoTime.at(2027, 4, 20),
           replacesRegular: false,
         ),
         Season(
@@ -915,10 +915,12 @@ Future<void> _testWeeklyVirtualizationAndDayParam(WidgetTester tester) async {
 Future<void> _testSeasonalVirtualizationAndMemoizedNotHeldOn(WidgetTester tester) async {
   final now = CairoTime.at(2027, 3, 1, 6 * 60); // Monday
   final fixture = _seasonalNotHeldFixture();
+  final seasonsCtrl = StreamController<List<Season>>.broadcast();
+  addTearDown(seasonsCtrl.close);
   final container = ProviderContainer(overrides: [
     repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
     liturgiesProvider.overrideWithValue(AsyncData(fixture.liturgies)),
-    seasonsProvider.overrideWithValue(AsyncData(fixture.seasons)),
+    seasonsProvider.overrideWith((_) => seasonsCtrl.stream),
     nowProvider.overrideWithValue(AsyncData(now)),
     settingsProvider.overrideWithValue(
       const AsyncData(ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: 'أ', addressEn: 'A')),
@@ -942,6 +944,7 @@ Future<void> _testSeasonalVirtualizationAndMemoizedNotHeldOn(WidgetTester tester
       );
 
   await tester.pumpWidget(buildApp(const Locale('ar')));
+  seasonsCtrl.add(fixture.seasons);
   await tester.pumpAndSettle();
   await tester.drag(find.byType(CustomScrollView), const Offset(0, -300));
   await tester.pumpAndSettle();
@@ -951,7 +954,7 @@ Future<void> _testSeasonalVirtualizationAndMemoizedNotHeldOn(WidgetTester tester
   ).data!;
   expect(
     [mounted, find.byKey(const ValueKey('scheduleDay-w-1')).evaluate().length, find.byKey(const Key('scheduleTodayBadge')).evaluate().length, arNotHeld],
-    [allOf(greaterThan(0), lessThan(15)), 1, 1, allOf(contains('\u206615\u2069'), isNot(matches(RegExp(r'[\u0660-\u0669]'))))],
+    [allOf(greaterThan(0), lessThan(15)), 1, 1, 'لا يُقام \u206615\u2069 مارس'],
   );
 
   // Switching locale with unchanged scheduleIndex/now must not return stale Arabic notHeldOn text.
@@ -960,7 +963,12 @@ Future<void> _testSeasonalVirtualizationAndMemoizedNotHeldOn(WidgetTester tester
   final enNotHeld = tester.widget<Text>(
     find.descendant(of: find.byKey(const Key('notHeldOn')).first, matching: find.byType(Text)),
   ).data!;
-  expect(enNotHeld, allOf(contains('Not held'), isNot(equals(arNotHeld))));
+  expect(enNotHeld, 'Not held \u206615\u2069 Mar');
+
+  // Shortening the season via seasonsProvider without remounting replaces scheduleIndex and clears cached exceptions.
+  seasonsCtrl.add(_seasonalNotHeldFixture(lentEndsAt: CairoTime.at(2027, 3, 10)).seasons);
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('notHeldOn')), findsNothing);
 }
 
 Future<void> _testHighlightEagerMountsAndScrollsOffScreenCard(WidgetTester tester) async {
