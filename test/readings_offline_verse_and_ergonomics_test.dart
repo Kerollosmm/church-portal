@@ -10,6 +10,7 @@ import 'package:church_portal/domain/daily_verse.dart';
 import 'package:church_portal/domain/share.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
+import 'package:church_portal/ui/pages/readings_widgets.dart' show debugInspectProgressHairline;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -321,6 +322,12 @@ void _registerDirectVerseShareTests() {
   });
 }
 
+({double progress, Rect fillRect, TextDirection textDirection}) _inspectHairline(WidgetTester tester) {
+  final trackSize = tester.getSize(find.byKey(const Key('readingsScrollProgressBar')));
+  final paint = tester.widget<CustomPaint>(find.byKey(const Key('readingsScrollProgressFill')));
+  return debugInspectProgressHairline(paint, trackSize)!;
+}
+
 void _registerScrollProgressTests() {
   testWidgets('scroll-progress hairline grows RTL in Arabic without rebuilding ReadingsPage', (tester) async {
     SharedPreferences.setMockInitialValues({
@@ -335,27 +342,27 @@ void _registerScrollProgressTests() {
 
     final track = find.byKey(const Key('readingsScrollProgressBar'));
     final fill = find.byKey(const Key('readingsScrollProgressFill'));
-    expect(tester.widget<FractionallySizedBox>(fill).widthFactor, 0.0);
+    expect(_inspectHairline(tester).progress, 0.0);
 
     final scrollView = find.byType(CustomScrollView);
     await tester.drag(scrollView, const Offset(0, -600));
     await tester.pumpAndSettle();
 
-    final midFactor = tester.widget<FractionallySizedBox>(fill).widthFactor ?? 0.0;
-    expect(midFactor, greaterThan(0.0));
-    expect(midFactor, lessThan(1.0));
-    expect(builds, 0);
-
-    final trackRect = tester.getRect(track);
-    final fillRect = tester.getRect(fill);
-    expect(fillRect.right, closeTo(trackRect.right, 1.0));
-    expect(fillRect.left, greaterThan(trackRect.left));
+    final trackSize = tester.getSize(track);
+    final mid = _inspectHairline(tester);
+    expect(
+      (mid.progress > 0.0, mid.progress < 1.0, mid.textDirection, builds),
+      (true, true, TextDirection.rtl, 0),
+    );
+    expect(mid.fillRect.right, closeTo(trackSize.width, 1.0));
+    expect(mid.fillRect.left, greaterThan(0.0));
+    expect(fill, paints..rect(rect: mid.fillRect));
 
     for (var i = 0; i < 12; i++) {
       await tester.drag(scrollView, const Offset(0, -600));
       await tester.pumpAndSettle();
     }
-    expect(tester.widget<FractionallySizedBox>(fill).widthFactor, closeTo(1.0, 0.02));
+    expect(_inspectHairline(tester).progress, closeTo(1.0, 0.02));
     expect(builds, 0);
   });
 
@@ -368,10 +375,13 @@ void _registerScrollProgressTests() {
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
     await tester.pumpAndSettle();
 
-    final trackRect = tester.getRect(find.byKey(const Key('readingsScrollProgressBar')));
-    final fillRect = tester.getRect(find.byKey(const Key('readingsScrollProgressFill')));
-    expect(fillRect.left, closeTo(trackRect.left, 1.0));
-    expect(fillRect.right, lessThan(trackRect.right));
+    final trackSize = tester.getSize(find.byKey(const Key('readingsScrollProgressBar')));
+    final fill = find.byKey(const Key('readingsScrollProgressFill'));
+    final ltr = _inspectHairline(tester);
+    expect(ltr.textDirection, TextDirection.ltr);
+    expect(ltr.fillRect.left, closeTo(0.0, 1.0));
+    expect(ltr.fillRect.right, lessThan(trackSize.width));
+    expect(fill, paints..rect(rect: ltr.fillRect));
   });
 
   _registerScrollMetricsRefreshTest();
@@ -386,11 +396,10 @@ void _registerScrollMetricsRefreshTest() {
     await _pumpPage(tester);
 
     final scrollView = find.byType(CustomScrollView);
-    final fill = find.byKey(const Key('readingsScrollProgressFill'));
     await tester.drag(scrollView, const Offset(0, -600));
     await tester.pumpAndSettle();
 
-    final before = tester.widget<FractionallySizedBox>(fill).widthFactor ?? 0.0;
+    final before = _inspectHairline(tester).progress;
     expect(before, greaterThan(0.0));
     expect(before, lessThan(1.0));
 
@@ -399,7 +408,7 @@ void _registerScrollMetricsRefreshTest() {
     await tester.tap(find.byKey(const Key('fontSizePlus')));
     await tester.pumpAndSettle();
 
-    final after = tester.widget<FractionallySizedBox>(fill).widthFactor ?? 0.0;
+    final after = _inspectHairline(tester).progress;
     final position = Scrollable.of(tester.element(find.byKey(const Key('readingsJumpBar')))).position;
     final expected = position.maxScrollExtent <= 0.0
         ? 0.0
@@ -447,8 +456,7 @@ void _registerFooterTests() {
 
     await tester.tap(topBtn);
     await tester.pumpAndSettle();
-    final fill = tester.widget<FractionallySizedBox>(find.byKey(const Key('readingsScrollProgressFill')));
-    expect(fill.widthFactor, closeTo(0.0, 0.02));
+    expect(_inspectHairline(tester).progress, closeTo(0.0, 0.02));
 
     for (var i = 0; i < 14; i++) {
       await tester.drag(scrollView, const Offset(0, -600));
