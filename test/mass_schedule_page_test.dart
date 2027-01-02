@@ -987,6 +987,7 @@ Future<void> _testHighlightEagerMountsAndScrollsOffScreenCard(WidgetTester teste
   expect(target, findsOneWidget);
   final rect = tester.getRect(target);
   expect(rect.top, allOf(greaterThanOrEqualTo(0), lessThan(800)));
+  expect(find.byKey(const Key('scheduleModeToggle')), findsOneWidget);
 }
 
 Future<void> _testSeasonalUnrelatedFeatureFlagNoRebuild(WidgetTester tester) async {

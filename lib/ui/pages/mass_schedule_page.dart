@@ -433,6 +433,22 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         ScheduleTab.other => context.tr('otherDays'),
       };
 
+  static List<Widget> _flattenEagerSlivers(List<Widget> slivers) {
+    final boxes = <Widget>[];
+    for (final s in slivers) {
+      if (s is! SliverToBoxAdapter) return slivers;
+      if (s.child != null) boxes.add(s.child!);
+    }
+    return [
+      SliverToBoxAdapter(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: boxes,
+        ),
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     registerStrings(massSchedulePageStrings);
@@ -499,56 +515,59 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
           for (final s in allSeasons) s.updatedAt,
         ]),
       ),
-      sliverBuilder: (context, _) => [
-        sliverBox(const PageIntro(pageKey: CustomizablePages.schedule)),
-        if (!suppressEmpty && !waitingForPages)
-          sliverBox(
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 880),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const NextMassCard(showFullScheduleLink: false),
-                    if (showScheduleHeaderShare) ...[
-                      const SizedBox(height: 10),
-                      Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: WhatsAppShareAction(
-                          key: const Key('scheduleWhatsappShare'),
-                          title: activeShareTitle,
-                          path: activeSharePath,
-                          parishName: shareParishName(context, parishSettings),
+      sliverBuilder: (context, _) {
+        final slivers = <Widget>[
+          sliverBox(const PageIntro(pageKey: CustomizablePages.schedule)),
+          if (!suppressEmpty && !waitingForPages)
+            sliverBox(
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 880),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const NextMassCard(showFullScheduleLink: false),
+                      if (showScheduleHeaderShare) ...[
+                        const SizedBox(height: 10),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: WhatsAppShareAction(
+                            key: const Key('scheduleWhatsappShare'),
+                            title: activeShareTitle,
+                            path: activeSharePath,
+                            parishName: shareParishName(context, parishSettings),
+                          ),
                         ),
-                      ),
+                      ],
+                      const SizedBox(height: 12),
+                      _scheduleModeToggle(context),
                     ],
-                    const SizedBox(height: 12),
-                    _scheduleModeToggle(context),
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
-        // Check error before isLoading: Riverpod 3 keeps isLoading true during
-        // automatic retry backoff on AsyncError.
-        if (lits.hasError && !lits.hasValue)
-          sliverBox(ErrorState(onRetry: () => ref.invalidate(liturgiesProvider)))
-        else if ((!lits.hasValue && lits.isLoading) ||
-            waitingSeasons ||
-            (_seasons && !seasons.hasValue && !seasons.hasError && seasons.isLoading) ||
-            waitingForPages)
-          sliverBox(const Padding(padding: EdgeInsets.only(top: 16), child: SkeletonList(count: 4)))
-        else if (_seasons && seasons.hasError && !seasons.hasValue)
-          sliverBox(ErrorState(onRetry: () => ref.invalidate(seasonsProvider)))
-        else if (!suppressEmpty && _seasons)
-          ..._seasonal(context, allSeasons, allLits, now, scheduleIndex, prefs: seasonalPrefs, eager: eager)
-        else if (!suppressEmpty) ...[
-          if (!seasons.hasValue && seasons.hasError) sliverBox(_seasonsErrorNotice(context)),
-          ..._weekly(context, allLits, allSeasons, now, scheduleIndex, opts: opts, eager: eager),
-        ],
-        sliverBox(const SizedBox(height: 16)),
-        sliverBox(const AlertBanner()),
-      ],
+          // Check error before isLoading: Riverpod 3 keeps isLoading true during
+          // automatic retry backoff on AsyncError.
+          if (lits.hasError && !lits.hasValue)
+            sliverBox(ErrorState(onRetry: () => ref.invalidate(liturgiesProvider)))
+          else if ((!lits.hasValue && lits.isLoading) ||
+              waitingSeasons ||
+              (_seasons && !seasons.hasValue && !seasons.hasError && seasons.isLoading) ||
+              waitingForPages)
+            sliverBox(const Padding(padding: EdgeInsets.only(top: 16), child: SkeletonList(count: 4)))
+          else if (_seasons && seasons.hasError && !seasons.hasValue)
+            sliverBox(ErrorState(onRetry: () => ref.invalidate(seasonsProvider)))
+          else if (!suppressEmpty && _seasons)
+            ..._seasonal(context, allSeasons, allLits, now, scheduleIndex, prefs: seasonalPrefs, eager: eager)
+          else if (!suppressEmpty) ...[
+            if (!seasons.hasValue && seasons.hasError) sliverBox(_seasonsErrorNotice(context)),
+            ..._weekly(context, allLits, allSeasons, now, scheduleIndex, opts: opts, eager: eager),
+          ],
+          sliverBox(const SizedBox(height: 16)),
+          sliverBox(const AlertBanner()),
+        ];
+        return eager ? _flattenEagerSlivers(slivers) : slivers;
+      },
     );
   }
 
