@@ -39,11 +39,19 @@ class MdBlock {
   String get plainText => spans.map((s) => s.text).join();
 }
 
+final _whitespaceRe = RegExp(r'\s');
+final _telTargetRe = RegExp(r'^tel:\+?[0-9\-\s().]{3,}$', caseSensitive: false);
+final _blockquotePrefixRe = RegExp(r'^>+\s?');
+final _wordCharRe = RegExp(r'[\p{L}\p{N}]', unicode: true);
+final _arabicIndicDigitRe = RegExp(r'[٠-٩]');
+final _telPrefixRe = RegExp(r'^tel:', caseSensitive: false);
+final _leadingBulletStarRe = RegExp(r'^\s*\*\s+');
+
 /// Returns [raw] if it is a link the assistant may open — `http(s)://…`,
 /// `tel:…` or an internal route (`/path`, not `//host`) — else null.
 String? safeLinkTarget(String raw) {
   final t = raw.trim();
-  if (t.isEmpty || t.contains(RegExp(r'\s'))) return null;
+  if (t.isEmpty || t.contains(_whitespaceRe)) return null;
   if (t.startsWith('/')) {
     if (t.startsWith('//') || t.contains('\\')) return null;
     return t;
@@ -55,7 +63,7 @@ String? safeLinkTarget(String raw) {
     case 'https':
       return uri.host.isEmpty ? null : t;
     case 'tel':
-      return RegExp(r'^tel:\+?[0-9\-\s().]{3,}$', caseSensitive: false).hasMatch(t) ? t : null;
+      return _telTargetRe.hasMatch(t) ? t : null;
     default:
       return null;
   }
@@ -106,7 +114,7 @@ List<MdBlock> parseSimpleMarkdown(String source) {
           marker: '${n.group(2)}.', indent: n.group(1)!.length >= 2 ? 1 : 0));
       continue;
     }
-    final quote = line.trimLeft().startsWith('>') ? line.trimLeft().replaceFirst(RegExp(r'^>+\s?'), '') : line;
+    final quote = line.trimLeft().startsWith('>') ? line.trimLeft().replaceFirst(_blockquotePrefixRe, '') : line;
     para.add(quote.trimRight());
   }
   flush();
@@ -132,7 +140,7 @@ List<MdInline> parseInline(String s) {
   return merged;
 }
 
-bool _isWordChar(String c) => RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(c);
+bool _isWordChar(String c) => _wordCharRe.hasMatch(c);
 
 void _inline(String s, bool bold, bool italic, List<MdInline> out) {
   final buf = StringBuffer();
@@ -237,12 +245,17 @@ void _inline(String s, bool bold, bool italic, List<MdInline> out) {
   emit();
 }
 
+bool _isRtlRune(int r) =>
+    (r >= 0x0590 && r <= 0x08FF) || (r >= 0xFB1D && r <= 0xFDFF) || (r >= 0xFE70 && r <= 0xFEFF);
+
+bool _isLtrRune(int r) =>
+    (r >= 0x0041 && r <= 0x005A) || (r >= 0x0061 && r <= 0x007A) || (r >= 0x00C0 && r <= 0x024F);
+
 /// True when the first strong directional character of [s] is Arabic/Hebrew.
 bool startsRtl(String s) {
   for (final r in s.runes) {
-    final ch = String.fromCharCode(r);
-    if (RegExp(r'[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]').hasMatch(ch)) return true;
-    if (RegExp(r'[A-Za-z\u00C0-\u024F]').hasMatch(ch)) return false;
+    if (_isRtlRune(r)) return true;
+    if (_isLtrRune(r)) return false;
   }
   return false;
 }
@@ -502,14 +515,14 @@ String friendlyUrlLabel(String rawUrl, {required bool arabic}) {
 }
 
 String _asciiDigits(String s) => s.replaceAllMapped(
-      RegExp(r'[٠-٩]'),
+      _arabicIndicDigitRe,
       (m) => '${m.group(0)!.codeUnitAt(0) - 0x0660}',
     );
 
 String? _normalizeTelTarget(String raw) {
-  final stripped = _asciiDigits(raw.trim()).replaceFirst(RegExp(r'^tel:', caseSensitive: false), '');
+  final stripped = _asciiDigits(raw.trim()).replaceFirst(_telPrefixRe, '');
   final hasPlus = stripped.trimLeft().startsWith('+');
-  final digits = stripped.replaceAll(RegExp(r'[^0-9]'), '');
+  final digits = stripped.replaceAll(_nonDigitsRe, '');
   if (digits.length < 3) return null;
   final candidate = 'tel:${hasPlus ? '+' : ''}$digits';
   return safeLinkTarget(candidate);
@@ -518,7 +531,7 @@ String? _normalizeTelTarget(String raw) {
 bool _isValidPhoneCandidate(String raw) {
   if (_dateOrTimeRe.hasMatch(raw.trim())) return false;
   final ascii = _asciiDigits(raw.trim());
-  final digits = ascii.replaceAll(RegExp(r'[^0-9]'), '');
+  final digits = ascii.replaceAll(_nonDigitsRe, '');
   if (ascii.startsWith('+')) return digits.length >= 8 && digits.length <= 15;
   if (ascii.startsWith('01')) return digits.length == 11;
   return digits.length == 9 || digits.length == 10;
@@ -588,7 +601,7 @@ int _countLeadingUnderscores(String s) {
   final nl = preceding.lastIndexOf('\n');
   var line = nl < 0 ? preceding : preceding.substring(nl + 1);
   // Ignore a leading bullet list marker (`* item`).
-  line = line.replaceFirst(RegExp(r'^\s*\*\s+'), '');
+  line = line.replaceFirst(_leadingBulletStarRe, '');
   var bold = false;
   var italic = false;
   var i = 0;
@@ -740,7 +753,7 @@ String _expandBarePhones(String text) => text.splitMapJoin(
           final split = _splitTrailingUrlPunct(rawTel);
           final target = _normalizeTelTarget(split.url);
           if (target == null) return rawTel;
-          final display = split.url.replaceFirst(RegExp(r'^tel:', caseSensitive: false), '').trim();
+          final display = split.url.replaceFirst(_telPrefixRe, '').trim();
           return '[${ltrIsolate(display)}]($target)${split.trailing}';
         }
         final rawPhone = m.group(2)!;
