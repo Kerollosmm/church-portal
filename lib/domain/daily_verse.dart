@@ -118,6 +118,29 @@ bool _matchesAsciiKey(List<int> data, int start, int end, List<int> key) {
   return true;
 }
 
+int _depthDelta(int b) {
+  if (b == _lbrace || b == _lbracket) return 1;
+  if (b == _rbrace || b == _rbracket) return -1;
+  return 0;
+}
+
+int? _versesArrayAfterKey(List<int> data, int keyStart, int strEnd) {
+  final afterKey = _skipSpaces(data, strEnd);
+  if (afterKey >= data.length || data[afterKey] != _colon) return null;
+  if (!_matchesAsciiKey(data, keyStart, strEnd - 1, _versesKeyBytes)) return null;
+  final arrStart = _skipSpaces(data, afterKey + 1);
+  return (arrStart < data.length && data[arrStart] == _lbracket) ? arrStart + 1 : -1;
+}
+
+({int nextIndex, int depth, int? arrayStart}) _stepVersesSearch(List<int> data, int i, int depth) {
+  final b = data[i];
+  if (b != _quote) return (nextIndex: i + 1, depth: depth + _depthDelta(b), arrayStart: null);
+  final strEnd = _skipStringEnd(data, i);
+  if (strEnd < 0) return (nextIndex: -1, depth: 0, arrayStart: -1);
+  final arrayStart = depth == 1 ? _versesArrayAfterKey(data, i + 1, strEnd) : null;
+  return (nextIndex: strEnd, depth: depth, arrayStart: arrayStart);
+}
+
 int _findVersesArrayStart(List<int> data) {
   final len = data.length;
   var i = _skipSpaces(data, 0);
@@ -125,23 +148,10 @@ int _findVersesArrayStart(List<int> data) {
   i++;
   var depth = 1;
   while (i < len && depth > 0) {
-    final b = data[i];
-    if (b == _quote) {
-      final strEnd = _skipStringEnd(data, i);
-      if (strEnd < 0) return -1;
-      final afterKey = _skipSpaces(data, strEnd);
-      if (depth == 1 && afterKey < len && data[afterKey] == _colon) {
-        if (_matchesAsciiKey(data, i + 1, strEnd - 1, _versesKeyBytes)) {
-          final arrStart = _skipSpaces(data, afterKey + 1);
-          return (arrStart < len && data[arrStart] == _lbracket) ? arrStart + 1 : -1;
-        }
-      }
-      i = strEnd;
-      continue;
-    }
-    if (b == _lbrace || b == _lbracket) depth++;
-    if (b == _rbrace || b == _rbracket) depth--;
-    i++;
+    final step = _stepVersesSearch(data, i, depth);
+    if (step.arrayStart != null) return step.arrayStart!;
+    i = step.nextIndex;
+    depth = step.depth;
   }
   return -1;
 }
