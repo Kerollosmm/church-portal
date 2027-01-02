@@ -161,7 +161,7 @@ class ContactBookingDateTimeFields extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          contactFieldLabel(context, dateLabel),
+          ExcludeSemantics(child: contactFieldLabel(context, dateLabel)),
           Semantics(
             label: dateLabel,
             child: TextField(
@@ -195,7 +195,7 @@ class ContactBookingDateTimeFields extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          contactFieldLabel(context, timeLabel),
+          ExcludeSemantics(child: contactFieldLabel(context, timeLabel)),
           Semantics(
             label: timeLabel,
             child: TextField(
@@ -274,7 +274,7 @@ class ContactDeceasedNameField extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          contactFieldLabel(context, label),
+          ExcludeSemantics(child: contactFieldLabel(context, label)),
           Semantics(
             label: label,
             child: TextField(

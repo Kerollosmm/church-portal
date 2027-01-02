@@ -78,7 +78,6 @@ class PublicServicesPage extends ConsumerWidget {
       if (fullCards.isNotEmpty)
         SliverResponsiveGrid(
           maxWidth: maxWidth,
-          equalRowHeights: true,
           eager: eager,
           itemCount: fullCards.length,
           itemBuilder: (context, i) {

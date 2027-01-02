@@ -571,10 +571,10 @@ void main() {
     });
   });
 
-  group('PR #496 Step 3: Home paired row equal height', () {
+  group('PR #496 Step 3: Home paired row single-pass alignment', () {
     for (final width in [1366.0, 1024.0]) {
       for (final locale in const [Locale('ar'), Locale('en')]) {
-        testWidgets('NextMassCard and _QuickContacts share equal height at ${width.toInt()}px ($locale)',
+        testWidgets('NextMassCard and _QuickContacts sit side-by-side top-aligned without IntrinsicHeight at ${width.toInt()}px ($locale)',
             (tester) async {
           CairoTime.ensureInitialized();
           tester.view.physicalSize = Size(width, 900);
@@ -597,10 +597,16 @@ void main() {
           await tester.scrollUntilVisible(pairFinder, 300, scrollable: find.byType(Scrollable).first);
           await tester.pumpAndSettle();
 
-          final nextH = tester.getSize(find.byKey(const Key('homeNextServiceCard'))).height;
-          final contactsH = tester.getSize(find.byKey(const Key('homeQuickContactsCard'))).height;
-          expect((nextH - contactsH).abs(), lessThanOrEqualTo(0.5),
-              reason: 'next=$nextH contacts=$contactsH at ${width.toInt()}px ($locale)');
+          expect(
+            find.descendant(of: pairFinder, matching: find.byType(IntrinsicHeight)),
+            findsNothing,
+          );
+          final nextRect = tester.getRect(find.byKey(const Key('homeNextServiceCard')));
+          final contactsRect = tester.getRect(find.byKey(const Key('homeQuickContactsCard')));
+          expect((nextRect.top - contactsRect.top).abs(), lessThanOrEqualTo(1.0),
+              reason: 'nextTop=${nextRect.top} contactsTop=${contactsRect.top} at ${width.toInt()}px ($locale)');
+          expect((nextRect.center.dx - contactsRect.center.dx).abs(), greaterThan(100),
+              reason: 'expected side-by-side columns at ${width.toInt()}px ($locale)');
           expect(tester.takeException(), isNull);
         });
       }
@@ -608,7 +614,7 @@ void main() {
   });
 
   group('PR #496 Step 4: Balanced AlertBanner layout', () {
-    testWidgets('pairs 2 non-cover alerts side-by-side at equal height on 1366px desktop and stacks on 390px mobile',
+    testWidgets('pairs 2 non-cover alerts side-by-side without IntrinsicHeight on 1366px desktop and stacks on 390px mobile',
         (tester) async {
       const a1 = Alert(
         id: 'don-alert',
@@ -643,12 +649,18 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      expect(
+        find.descendant(of: find.byType(AlertBanner), matching: find.byType(IntrinsicHeight)),
+        findsNothing,
+      );
       final c1 = find.ancestor(of: find.text('تنبيه التبرعات'), matching: find.byType(Container)).first;
       final c2 = find.ancestor(of: find.text('إعلان هام جدًا'), matching: find.byType(Container)).first;
       final r1 = tester.getRect(c1);
       final r2 = tester.getRect(c2);
       expect((r1.top - r2.top).abs(), lessThanOrEqualTo(1.0));
-      expect((r1.height - r2.height).abs(), lessThanOrEqualTo(0.5));
+      expect((r1.center.dx - r2.center.dx).abs(), greaterThan(100));
+      expect(r1.height, greaterThanOrEqualTo(112.0));
+      expect(r2.height, greaterThanOrEqualTo(112.0));
       expect(find.byKey(const Key('alertBannerNewsLink')), findsOneWidget);
 
       tester.view.physicalSize = const Size(390, 844);

@@ -1,5 +1,7 @@
 // ADR-142: the weekly and seasonal parallel-hall lines never name a service
 // that is not held (a superseded regular mass) or lives in a disjoint season.
+import 'dart:async';
+
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
@@ -9,6 +11,7 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/schedule.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/mass_schedule_page.dart';
+import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/remind_me.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -173,6 +176,10 @@ void main() {
   });
   testWidgets('two additive seasons: real non-mass hiding sample seasonal mass avoids contradictory exception notes', _testTwoSeasonSampleHiddenByRealNoContradiction);
   testWidgets('additive replacesDay cancellation and future-day overlap use broad English notices without card-only or overlap claims', _testAdditiveReplacesDayBroadEnglishNotices);
+  testWidgets('virtualizes 50-liturgy weekly schedule and ?day= filter on a bounded viewport', _testWeeklyVirtualizationAndDayParam);
+  testWidgets('virtualizes 50-liturgy ?season=1 schedule and memoizes localized notHeldOn pills across locales', _testSeasonalVirtualizationAndMemoizedNotHeldOn);
+  testWidgets('?highlight=<id> keeps eager mounting and scrolls off-screen card into view', _testHighlightEagerMountsAndScrollsOffScreenCard);
+  testWidgets('toggling an unrelated FeatureSettings flag does not rebuild MassSchedulePage in seasonal mode', _testSeasonalUnrelatedFeatureFlagNoRebuild);
 }
 
 Future<void> _pumpPage(
@@ -182,9 +189,11 @@ Future<void> _pumpPage(
   required DateTime now,
   Locale locale = const Locale('en'),
   double width = 400,
+  double height = 3200,
   bool reminders = false,
+  MassSchedulePage page = const MassSchedulePage(),
 }) async {
-  tester.view.physicalSize = Size(width, 3200);
+  tester.view.physicalSize = Size(width, height);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
@@ -205,7 +214,7 @@ Future<void> _pumpPage(
         locale: locale,
         supportedLocales: const [Locale('ar'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: const Scaffold(body: MassSchedulePage()),
+        home: Scaffold(body: page),
       ),
     ),
   );
@@ -405,7 +414,7 @@ Future<void> _testDayGroupingAndResponsiveCard(WidgetTester tester) async {
   final sDay2 = Liturgy(id: 's2', type: 'mass', nameAr: 'قداس موسمي ٢', nameEn: 'Season 2', seasonKey: 'hw', date: DateTime.utc(2027, 3, 12, 6), start: '08:00', end: '10:00');
   final hw = Season(id: 'hw', key: 'hw', nameAr: 'أسبوع الآلام', nameEn: 'Holy Week', startsAt: DateTime.utc(2027, 3, 11), endsAt: DateTime.utc(2027, 3, 20), replacesRegular: false);
   for (final width in [320.0, 390.0, 800.0]) {
-    await _pumpPage(tester, liturgies: [thu1, vigil, ...week, sDay1, sDay2], seasons: [hw], now: now, locale: const Locale('ar'), width: width, reminders: true);
+    await _pumpPage(tester, liturgies: [thu1, vigil, ...week, sDay1, sDay2], seasons: [hw], now: now, locale: const Locale('ar'), width: width, height: 4400, reminders: true);
     final ys = [for (final w in [4, 5, 6, 7, 1, 2, 3]) tester.getTopLeft(find.byKey(ValueKey('scheduleDay-w-$w'))).dy];
     for (var i = 1; i < ys.length; i++) { expect(ys[i], greaterThan(ys[i - 1])); }
     expect(find.byKey(const Key('scheduleTodayBadge')), findsAtLeastNWidgets(1));
@@ -745,6 +754,70 @@ Future<void> _testTwoSeasonSampleHiddenByRealNoContradiction(WidgetTester tester
   expect(find.byKey(const ValueKey('additiveSeasonExceptionNote-season-a')), findsNothing);
   expect(find.byKey(const ValueKey('additiveSeasonNote-season-b')), findsOneWidget);
   expect(find.byKey(const ValueKey('additiveSeasonExceptionNote-season-b')), findsNothing);
+
+  await _verifyThreeSeasonMergedExceptionNotes(
+    tester,
+    now: now,
+    seasonA: seasonA,
+    seasonB: seasonB,
+    baseLiturgies: const [sampleMassA, sampleEveningA, realOtherB, regSampleMon],
+  );
+}
+
+Future<void> _verifyThreeSeasonMergedExceptionNotes(
+  WidgetTester tester, {
+  required DateTime now,
+  required Season seasonA,
+  required Season seasonB,
+  required List<Liturgy> baseLiturgies,
+}) async {
+  final seasonC = Season(
+    id: 'season-c',
+    key: 'season_c',
+    nameAr: 'موسم ج',
+    nameEn: 'Season C',
+    startsAt: CairoTime.at(2027, 4, 12),
+    endsAt: CairoTime.at(2027, 4, 18),
+    replacesRegular: false,
+    active: true,
+  );
+  const realMassC = Liturgy(
+    id: 'seas-c-real',
+    type: 'mass',
+    nameAr: 'قداس ج حقيقي',
+    nameEn: 'Real C Mass',
+    seasonKey: 'season_c',
+    weekday: 3,
+    start: '07:00',
+    end: '09:00',
+    sample: false,
+  );
+  const regWedMass = Liturgy(
+    id: 'reg-wed-mass',
+    type: 'mass',
+    nameAr: 'قداس الأربعاء المعتاد',
+    nameEn: 'Regular Wednesday Mass',
+    weekday: 3,
+    start: '07:00',
+    end: '09:00',
+    sample: false,
+  );
+
+  await _pumpPage(
+    tester,
+    liturgies: [...baseLiturgies, realMassC, regWedMass],
+    seasons: [seasonA, seasonB, seasonC],
+    now: now,
+  );
+
+  expect(find.byKey(const Key('regularScheduleExceptedHint')), findsOneWidget);
+  expect(find.byKey(const Key('regularScheduleContinuesHint')), findsNothing);
+  expect(find.byKey(const ValueKey('additiveSeasonNote-season-a')), findsOneWidget);
+  expect(find.byKey(const ValueKey('additiveSeasonExceptionNote-season-a')), findsNothing);
+  expect(find.byKey(const ValueKey('additiveSeasonNote-season-b')), findsOneWidget);
+  expect(find.byKey(const ValueKey('additiveSeasonExceptionNote-season-b')), findsNothing);
+  expect(find.byKey(const ValueKey('additiveSeasonExceptionNote-season-c')), findsOneWidget);
+  expect(find.byKey(const ValueKey('additiveSeasonNote-season-c')), findsNothing);
 }
 
 Future<void> _testAdditiveReplacesDayBroadEnglishNotices(WidgetTester tester) async {
@@ -822,5 +895,227 @@ Future<void> _testAdditiveReplacesDayBroadEnglishNotices(WidgetTester tester) as
   );
   expect(find.byKey(const Key('regularScheduleExceptedHint')), findsOneWidget);
   expect(find.text('Not held today'), findsNothing);
+}
+
+List<Liturgy> _manyLiturgies(int count, {String? seasonKey, int? fixedWeekday, bool sample = false}) => [
+      for (var i = 0; i < count; i++)
+        Liturgy(
+          id: '${seasonKey ?? 'wk'}-$i',
+          type: 'mass',
+          nameAr: 'قداس $i',
+          nameEn: 'Liturgy $i',
+          seasonKey: seasonKey,
+          weekday: fixedWeekday ?? ((i % 7) + 1),
+          start: '${(6 + (i % 12)).toString().padLeft(2, '0')}:00',
+          end: '${(8 + (i % 12)).toString().padLeft(2, '0')}:00',
+          order: i,
+          sample: sample,
+        ),
+    ];
+
+Future<void> _testWeeklyVirtualizationAndDayParam(WidgetTester tester) async {
+  final now = CairoTime.at(2027, 3, 14, 6 * 60); // Sunday
+  await _pumpPage(tester, liturgies: _manyLiturgies(50), seasons: const [], now: now, width: 400, height: 1200);
+  final defaultMounted = tester.widgetList(find.byType(LiturgyCard, skipOffstage: false)).length;
+  expect(defaultMounted, allOf(greaterThan(0), lessThan(15)));
+
+  await _pumpPage(
+    tester,
+    liturgies: _manyLiturgies(50, fixedWeekday: 7),
+    seasons: const [],
+    now: now,
+    width: 400,
+    height: 1200,
+    page: const MassSchedulePage(initialDay: 'sunday'),
+  );
+  final dayMounted = tester.widgetList(find.byType(LiturgyCard, skipOffstage: false)).length;
+  expect(dayMounted, allOf(greaterThan(0), lessThan(15)));
+
+  await tester.scrollUntilVisible(
+    find.byKey(const ValueKey('liturgy-wk-49')),
+    600,
+    scrollable: find.byType(Scrollable).first,
+  );
+  expect(find.byKey(const ValueKey('liturgy-wk-49')), findsOneWidget);
+}
+
+({List<Season> seasons, List<Liturgy> liturgies}) _seasonalNotHeldFixture({DateTime? lentEndsAt}) => (
+      seasons: [
+        Season(
+          id: 'lent',
+          key: 'lent',
+          nameAr: 'الصوم الكبير',
+          nameEn: 'Great Lent',
+          startsAt: CairoTime.at(2027, 3, 1),
+          endsAt: lentEndsAt ?? CairoTime.at(2027, 4, 20),
+          replacesRegular: false,
+        ),
+        Season(
+          id: 'feast',
+          key: 'feast',
+          nameAr: 'عيد البشارة',
+          nameEn: 'Annunciation',
+          startsAt: CairoTime.at(2027, 3, 15),
+          endsAt: CairoTime.at(2027, 3, 16),
+          replacesRegular: true,
+        ),
+      ],
+      liturgies: [
+        ..._manyLiturgies(50, seasonKey: 'lent', fixedWeekday: 1, sample: true),
+        Liturgy(
+          id: 'feast-mon',
+          type: 'mass',
+          nameAr: 'قداس البشارة',
+          nameEn: 'Annunciation Mass',
+          seasonKey: 'feast',
+          date: DateTime.utc(2027, 3, 15, 6),
+          start: '06:00',
+          end: '08:00',
+          sample: false,
+        ),
+      ],
+    );
+
+Future<void> _testSeasonalVirtualizationAndMemoizedNotHeldOn(WidgetTester tester) async {
+  final now = CairoTime.at(2027, 3, 1, 6 * 60); // Monday
+  final fixture = _seasonalNotHeldFixture();
+  final seasonsCtrl = StreamController<List<Season>>.broadcast();
+  addTearDown(seasonsCtrl.close);
+  final container = ProviderContainer(overrides: [
+    repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+    liturgiesProvider.overrideWithValue(AsyncData(fixture.liturgies)),
+    seasonsProvider.overrideWith((_) => seasonsCtrl.stream),
+    nowProvider.overrideWithValue(AsyncData(now)),
+    settingsProvider.overrideWithValue(
+      const AsyncData(ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: 'أ', addressEn: 'A')),
+    ),
+    featuresStreamProvider.overrideWithValue(const AsyncData(FeatureSettings.defaults)),
+    customPagesProvider.overrideWithValue(const AsyncData(<CustomPage>[])),
+  ]);
+  addTearDown(container.dispose);
+  tester.view.physicalSize = const Size(400, 1200);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  Widget buildApp(Locale locale) => UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          locale: locale,
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: const Scaffold(body: MassSchedulePage(initialSeason: '1')),
+        ),
+      );
+
+  await tester.pumpWidget(buildApp(const Locale('ar')));
+  seasonsCtrl.add(fixture.seasons);
+  await tester.pumpAndSettle();
+  await tester.drag(find.byType(CustomScrollView), const Offset(0, -300));
+  await tester.pumpAndSettle();
+  final mounted = tester.widgetList(find.byType(LiturgyCard, skipOffstage: false)).length;
+  final arNotHeld = tester.widget<Text>(
+    find.descendant(of: find.byKey(const Key('notHeldOn')).first, matching: find.byType(Text)),
+  ).data!;
+  expect(
+    [mounted, find.byKey(const ValueKey('scheduleDay-w-1')).evaluate().length, find.byKey(const Key('scheduleTodayBadge')).evaluate().length, arNotHeld],
+    [allOf(greaterThan(0), lessThan(15)), 1, 1, 'لا يُقام \u206615\u2069 مارس'],
+  );
+
+  // Switching locale with unchanged scheduleIndex/now must not return stale Arabic notHeldOn text.
+  await tester.pumpWidget(buildApp(const Locale('en')));
+  await tester.pumpAndSettle();
+  final enNotHeld = tester.widget<Text>(
+    find.descendant(of: find.byKey(const Key('notHeldOn')).first, matching: find.byType(Text)),
+  ).data!;
+  expect(enNotHeld, 'Not held \u206615\u2069 Mar');
+
+  // Shortening the season via seasonsProvider without remounting replaces scheduleIndex and clears cached exceptions.
+  seasonsCtrl.add(_seasonalNotHeldFixture(lentEndsAt: CairoTime.at(2027, 3, 10)).seasons);
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('notHeldOn')), findsNothing);
+}
+
+Future<void> _testHighlightEagerMountsAndScrollsOffScreenCard(WidgetTester tester) async {
+  final now = CairoTime.at(2027, 3, 1, 6 * 60);
+  final lent = Season(
+    id: 'lent',
+    key: 'lent',
+    nameAr: 'الصوم الكبير',
+    nameEn: 'Great Lent',
+    startsAt: CairoTime.at(2027, 3, 1),
+    endsAt: CairoTime.at(2027, 4, 20),
+    replacesRegular: false,
+  );
+  await _pumpPage(
+    tester,
+    liturgies: _manyLiturgies(50, seasonKey: 'lent', fixedWeekday: 1),
+    seasons: [lent],
+    now: now,
+    width: 400,
+    height: 800,
+    page: const MassSchedulePage(initialSeason: '1', highlightId: 'lent-49'),
+  );
+  final target = find.byKey(const ValueKey('liturgy-lent-49'));
+  expect(target, findsOneWidget);
+  final rect = tester.getRect(target);
+  expect(rect.top, allOf(greaterThanOrEqualTo(0), lessThan(800)));
+  expect(find.byKey(const Key('scheduleModeToggle')), findsOneWidget);
+}
+
+Future<void> _testSeasonalUnrelatedFeatureFlagNoRebuild(WidgetTester tester) async {
+  final now = CairoTime.at(2027, 3, 1, 6 * 60);
+  final lent = Season(
+    id: 'lent',
+    key: 'lent',
+    nameAr: 'الصوم الكبير',
+    nameEn: 'Great Lent',
+    startsAt: CairoTime.at(2027, 3, 1),
+    endsAt: CairoTime.at(2027, 4, 20),
+    replacesRegular: true,
+  );
+  final featuresCtrl = StreamController<FeatureSettings>.broadcast();
+  addTearDown(featuresCtrl.close);
+  tester.view.physicalSize = const Size(400, 800);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  await tester.pumpWidget(
+    ProviderScope(
+      key: UniqueKey(),
+      overrides: [
+        repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+        liturgiesProvider.overrideWithValue(AsyncData(_manyLiturgies(10, seasonKey: 'lent', fixedWeekday: 1))),
+        seasonsProvider.overrideWithValue(AsyncData([lent])),
+        nowProvider.overrideWithValue(AsyncData(now)),
+        settingsProvider.overrideWithValue(
+          const AsyncData(ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: 'أ', addressEn: 'A')),
+        ),
+        featuresStreamProvider.overrideWithStream((_) => featuresCtrl.stream),
+        customPagesProvider.overrideWithValue(const AsyncData(<CustomPage>[])),
+      ],
+      child: const MaterialApp(
+        locale: Locale('en'),
+        supportedLocales: [Locale('ar'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: Scaffold(body: MassSchedulePage(initialSeason: '1')),
+      ),
+    ),
+  );
+  featuresCtrl.add(FeatureSettings.defaults);
+  await tester.pumpAndSettle();
+
+  var rebuilds = 0;
+  final prev = debugOnRebuildDirtyWidget;
+  debugOnRebuildDirtyWidget = (Element e, bool builtOnce) {
+    if (builtOnce && e.widget is MassSchedulePage) rebuilds++;
+    prev?.call(e, builtOnce);
+  };
+  try {
+    featuresCtrl.add(FeatureSettings.defaults.copyWith(bannerEnabled: !FeatureSettings.defaults.bannerEnabled));
+    await tester.pumpAndSettle();
+  } finally {
+    debugOnRebuildDirtyWidget = prev;
+  }
+  expect(rebuilds, 0);
 }
 

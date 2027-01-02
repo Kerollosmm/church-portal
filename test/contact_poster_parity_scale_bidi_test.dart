@@ -192,10 +192,18 @@ void main() {
         ),
       );
 
-      // Above-field labels rendered for all hall-booking inputs.
-      expect(find.text('التاريخ المفضل *'), findsOneWidget);
-      expect(find.text('الوقت المفضل *'), findsOneWidget);
-      expect(find.text('اسم المنتقل *'), findsOneWidget);
+      // Above-field labels rendered for all hall-booking inputs and excluded from duplicate semantics.
+      final semantics = tester.ensureSemantics();
+      try {
+        expect(find.text('التاريخ المفضل *'), findsOneWidget);
+        expect(find.text('الوقت المفضل *'), findsOneWidget);
+        expect(find.text('اسم المنتقل *'), findsOneWidget);
+        expect(find.bySemanticsLabel(RegExp(RegExp.escape('التاريخ المفضل *'))), findsOneWidget);
+        expect(find.bySemanticsLabel(RegExp(RegExp.escape('الوقت المفضل *'))), findsOneWidget);
+        expect(find.bySemanticsLabel(RegExp(RegExp.escape('اسم المنتقل *'))), findsOneWidget);
+      } finally {
+        semantics.dispose();
+      }
 
       final nameDec = tester.widget<TextField>(find.byKey(const Key('contactNameField'))).decoration!;
       for (final key in const [Key('preferredDate'), Key('preferredTime'), Key('deceasedName')]) {

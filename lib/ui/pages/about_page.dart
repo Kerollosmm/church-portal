@@ -27,8 +27,16 @@ class AboutPage extends ConsumerStatefulWidget {
 }
 
 class _AboutPageState extends ConsumerState<AboutPage> {
+  static const double _multiColBreakpoint = 560;
+  static const double _altarMinHeight = 76;
+  static const double _milestoneMinHeight = 144;
+  static const double _saintMinHeight = 156;
+  static const double _priestMinHeight = 156;
+
   final _historyKey = GlobalKey(), _milestonesKey = GlobalKey(), _saintsKey = GlobalKey(), _priestsKey = GlobalKey();
   bool _jumpEager = false;
+
+  bool get _isEager => (widget.highlightId ?? '').isNotEmpty || _jumpEager;
 
   void _scrollToKey(GlobalKey key) {
     final ctx = key.currentContext;
@@ -42,7 +50,7 @@ class _AboutPageState extends ConsumerState<AboutPage> {
   }
 
   void _jumpTo(GlobalKey key) {
-    if (key.currentContext != null) {
+    if (_isEager && key.currentContext != null) {
       _scrollToKey(key);
       return;
     }
@@ -107,191 +115,279 @@ class _AboutPageState extends ConsumerState<AboutPage> {
     );
   }
 
+  Widget _withMinHeight(Widget child, double maxWidth, double minHeight) => maxWidth >= _multiColBreakpoint
+      ? ConstrainedBox(constraints: BoxConstraints(minHeight: minHeight), child: child)
+      : child;
+
+  Widget _buildAltarCard(BuildContext context, Altar a, double maxWidth) {
+    final pal = context.pal;
+    final poster = pal.poster;
+    final card = PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
+      padding: const EdgeInsets.all(14),
+      child: Row(children: [
+        CopticCross(
+          size: 30,
+          color: a.kind == 'main' ? pal.ornament : Color.lerp(pal.primary, pal.background, 0.15)!,
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            formatArabicProse(context.pick(a.nameAr, a.nameEn), arabic: context.isAr),
+            style: TextStyle(
+              fontWeight: a.kind == 'main' ? FontWeight.w800 : FontWeight.w600,
+              height: 1.5,
+              color: poster.parchmentInk,
+            ),
+          ),
+        ),
+      ]),
+    );
+    return _withMinHeight(card, maxWidth, _altarMinHeight);
+  }
+
+  Widget _buildHistoryCard(BuildContext context, String bishop, String history) {
+    final pal = context.pal;
+    final poster = pal.poster;
+    return SliverToBoxAdapter(
+      child: HighlightTarget(
+        highlighted: widget.highlightId == 'history',
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 820),
+            child: PosterSurfaceCard(
+              key: const Key('aboutHistoryCard'),
+              variant: PosterSurfaceVariant.parchment,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (bishop.isNotEmpty)
+                  IconLine(
+                    Icons.workspace_premium_rounded,
+                    '${context.tr('bishop')}: $bishop',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: pal.primary),
+                  ),
+                if (bishop.isNotEmpty && history.isNotEmpty) const SizedBox(height: 10),
+                if (history.isNotEmpty)
+                  for (final (idx, para) in splitHistoryParagraphs(history).indexed) ...[
+                    if (idx > 0) const SizedBox(height: Space.s),
+                    Text(
+                      para,
+                      style: TextStyle(height: 1.8, fontSize: 15.5, color: poster.parchmentInk),
+                    ),
+                  ],
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildHistorySlivers(BuildContext context, ChurchSettings s, double maxWidth) {
+    final bishop = formatArabicProse(context.pick(s.bishopAr, s.bishopEn).trim(), arabic: context.isAr);
+    final history = formatArabicProse(context.pick(s.historyAr, s.historyEn).trim(), arabic: context.isAr);
+    return [
+      if (bishop.isNotEmpty || history.isNotEmpty) _buildHistoryCard(context, bishop, history),
+      if (s.altars.isNotEmpty) ...[
+        SliverToBoxAdapter(
+          child: HighlightTarget(
+            highlighted: widget.highlightId == 'altars',
+            child: SectionTitle(context.tr('altars'), icon: Icons.local_fire_department_rounded),
+          ),
+        ),
+        SliverResponsiveGrid(
+          maxWidth: maxWidth,
+          minItemWidth: 260,
+          equalRowHeights: false,
+          eager: _isEager,
+          itemCount: s.altars.length,
+          itemBuilder: (context, i) => _buildAltarCard(context, s.altars[i], maxWidth),
+        ),
+      ],
+    ];
+  }
+
+  List<Widget> _buildMilestonesSlivers(
+    BuildContext context,
+    double maxWidth,
+    ({bool waiting, bool hasPages}) linked,
+  ) {
+    final highlightId = widget.highlightId;
+    return asyncSlivers<List<Milestone>>(
+      value: ref.watch(milestonesProvider),
+      linked: linked,
+      onRetry: () => ref.invalidate(milestonesProvider),
+      header: KeyedSubtree(
+        key: _milestonesKey,
+        child: SectionTitle(
+          context.tr('churchMilestones'),
+          key: const ValueKey('about-milestones'),
+          icon: Icons.timeline_rounded,
+        ),
+      ),
+      isEmpty: (d) => d.isEmpty,
+      loading: const SkeletonList(count: 2, itemHeight: 120),
+      data: (items) => [
+        SliverResponsiveGrid(
+          maxWidth: maxWidth,
+          maxColumns: 2,
+          minItemWidth: 340,
+          equalRowHeights: false,
+          eager: _isEager,
+          itemCount: items.length,
+          itemBuilder: (context, i) {
+            final m = items[i];
+            return HighlightTarget(
+              highlighted: highlightId != null && highlightId == m.id,
+              child: _withMinHeight(MilestoneCard(m, key: ValueKey('aboutCard-${m.id}')), maxWidth, _milestoneMinHeight),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildSaintsSlivers(
+    BuildContext context,
+    double maxWidth,
+    ({bool waiting, bool hasPages}) linked,
+  ) {
+    final highlightId = widget.highlightId;
+    return asyncSlivers<List<Saint>>(
+      value: ref.watch(saintsProvider),
+      linked: linked,
+      onRetry: () => ref.invalidate(saintsProvider),
+      header: SectionTitle(context.tr('patronSaints'), key: _saintsKey, icon: Icons.auto_awesome_rounded),
+      isEmpty: (d) => d.isEmpty,
+      data: (saints) => [
+        SliverResponsiveGrid(
+          maxWidth: maxWidth,
+          maxColumns: 2,
+          minItemWidth: 340,
+          equalRowHeights: false,
+          eager: _isEager,
+          itemCount: saints.length,
+          itemBuilder: (context, i) {
+            final s = saints[i];
+            return HighlightTarget(
+              highlighted: highlightId != null && highlightId == s.id,
+              child: _withMinHeight(SaintCard(s, key: ValueKey('aboutCard-${s.id}')), maxWidth, _saintMinHeight),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPriestGrid(List<Priest> priests, double maxWidth) {
+    final highlightId = widget.highlightId;
+    return SliverResponsiveGrid(
+      maxWidth: maxWidth,
+      equalRowHeights: false,
+      eager: _isEager,
+      itemCount: priests.length,
+      itemBuilder: (context, i) {
+        final p = priests[i];
+        return HighlightTarget(
+          highlighted: highlightId != null && highlightId == p.id,
+          child: _withMinHeight(PriestCard(p, key: ValueKey('aboutCard-${p.id}')), maxWidth, _priestMinHeight),
+        );
+      },
+    );
+  }
+
+  Widget _priestsTargetSliver(Widget child) => SliverToBoxAdapter(
+        child: HighlightTarget(
+          key: _priestsKey,
+          highlighted: widget.highlightId == 'priests',
+          child: child,
+        ),
+      );
+
+  List<Widget> _buildPriestsSlivers(
+    BuildContext context,
+    FeatureSettings f,
+    double maxWidth,
+    ({bool waiting, bool hasPages}) linked,
+  ) {
+    final showServing = f.enabled(Sections.priests);
+    final showDeparted = f.enabled(Sections.departedPriests);
+    return ref.watch(priestsProvider).when(
+          skipLoadingOnReload: true,
+          loading: () => [_priestsTargetSliver(const SkeletonList())],
+          error: (_, _) => [_priestsTargetSliver(ErrorState(onRetry: () => ref.invalidate(priestsProvider)))],
+          data: (rawPriests) {
+            final priests = rawPriests.where((p) => !isTestOrDraftPriest(p)).toList();
+            final serving = showServing ? priests.where((p) => !p.departed).toList() : <Priest>[];
+            final departed = showDeparted ? priests.where((p) => p.departed).toList() : <Priest>[];
+            if (serving.isEmpty && departed.isEmpty && linked.waiting) {
+              return [_priestsTargetSliver(const SkeletonList(count: 2))];
+            }
+            final showServingBlock = showServing && (serving.isNotEmpty || (!linked.hasPages && !linked.waiting));
+            final departedTitle = SectionTitle(context.tr('departedPriests'), icon: Icons.local_florist_rounded);
+            return [
+              if (showServingBlock) ...[
+                _priestsTargetSliver(SectionTitle(context.tr('priests'), icon: Icons.person_rounded)),
+                if (serving.isEmpty)
+                  const SliverToBoxAdapter(child: EmptyState())
+                else
+                  _buildPriestGrid(serving, maxWidth),
+              ],
+              if (departed.isNotEmpty) ...[
+                if (showServingBlock)
+                  SliverToBoxAdapter(child: departedTitle)
+                else
+                  _priestsTargetSliver(departedTitle),
+                _buildPriestGrid(departed, maxWidth),
+              ],
+            ];
+          },
+        );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final highlightId = widget.highlightId;
     final f = ref.watch(featuresProvider);
     final showServing = f.enabled(Sections.priests);
     final showDeparted = f.enabled(Sections.departedPriests);
     final linked = linkedBuiltInState(ref, BuiltInSections.about);
-    final waitingForPages = linked.waiting;
-    final hasLinkedPages = linked.hasPages;
     final jumps = _jumpEntries(context, f);
+    final settingsAsync = f.enabled(Sections.history) ? ref.watch(settingsProvider) : null;
     return PageBody(
-      eager: (highlightId ?? '').isNotEmpty || _jumpEager,
+      eager: _isEager,
       header: CustomizablePageHeader(
-          pageKey: CustomizablePages.about,
-          title: context.tr('about'), subtitle: context.tr('dir_about'), icon: Icons.church_rounded),
-      children: [
-        const PageIntro(pageKey: CustomizablePages.about),
-        _buildJumpChips(jumps),
-        if (f.enabled(Sections.history))
-          AsyncSection<ChurchSettings>(
-            key: _historyKey,
-            provider: settingsProvider,
-            retry: settingsProvider,
-            header: SectionTitle(context.tr('history'), icon: Icons.history_edu_rounded),
+        pageKey: CustomizablePages.about,
+        title: context.tr('about'),
+        subtitle: context.tr('dir_about'),
+        icon: Icons.church_rounded,
+      ),
+      sliverBuilder: (context, maxWidth) => [
+        if (_isEager) ...[
+          sliverBox(const PageIntro(pageKey: CustomizablePages.about), revealKey: 'about-intro'),
+          if (jumps.length >= 2) sliverBox(_buildJumpChips(jumps), revealKey: 'about-jumps'),
+        ] else
+          SliverList.list(children: [
+            const PageIntro(pageKey: CustomizablePages.about),
+            if (jumps.length >= 2) _buildJumpChips(jumps),
+          ]),
+        if (settingsAsync != null)
+          ...asyncSlivers<ChurchSettings>(
+            value: settingsAsync,
+            linked: linked,
+            onRetry: () => ref.invalidate(settingsProvider),
+            header: SectionTitle(context.tr('history'), key: _historyKey, icon: Icons.history_edu_rounded),
             isEmpty: (s) =>
                 context.pick(s.bishopAr, s.bishopEn).trim().isEmpty &&
                 context.pick(s.historyAr, s.historyEn).trim().isEmpty &&
                 s.altars.isEmpty,
             loading: const SkeletonBox(height: 160, radius: 16),
-            builder: (context, s) {
-              final pal = context.pal;
-              final poster = pal.poster;
-              final bishop = formatArabicProse(context.pick(s.bishopAr, s.bishopEn).trim(), arabic: context.isAr);
-              final history = formatArabicProse(context.pick(s.historyAr, s.historyEn).trim(), arabic: context.isAr);
-              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                if (bishop.isNotEmpty || history.isNotEmpty)
-                  HighlightTarget(
-                    highlighted: highlightId == 'history',
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 820),
-                        child: PosterSurfaceCard(
-                          key: const Key('aboutHistoryCard'),
-                          variant: PosterSurfaceVariant.parchment,
-                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            if (bishop.isNotEmpty)
-                              IconLine(Icons.workspace_premium_rounded, '${context.tr('bishop')}: $bishop',
-                                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: pal.primary)),
-                            if (bishop.isNotEmpty && history.isNotEmpty) const SizedBox(height: 10),
-                            if (history.isNotEmpty)
-                              for (final (idx, para) in splitHistoryParagraphs(history).indexed) ...[
-                                if (idx > 0) const SizedBox(height: Space.s),
-                                Text(
-                                  para,
-                                  style: TextStyle(
-                                    height: 1.8,
-                                    fontSize: 15.5,
-                                    color: poster.parchmentInk,
-                                  ),
-                                ),
-                              ],
-                          ]),
-                        ),
-                      ),
-                    ),
-                  ),
-                if (s.altars.isNotEmpty) SectionTitle(context.tr('altars'), icon: Icons.local_fire_department_rounded),
-                if (s.altars.isNotEmpty)
-                  HighlightTarget(
-                    highlighted: highlightId == 'altars',
-                    child: ResponsiveGrid(minItemWidth: 260, equalRowHeights: true, children: [
-                      for (final a in s.altars)
-                        PosterSurfaceCard(
-                          variant: PosterSurfaceVariant.parchment,
-                          padding: const EdgeInsets.all(14),
-                          child: Row(children: [
-                            CopticCross(
-                                size: 30,
-                                color: a.kind == 'main'
-                                    ? pal.ornament
-                                    : Color.lerp(pal.primary, pal.background, 0.15)!),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                formatArabicProse(context.pick(a.nameAr, a.nameEn), arabic: context.isAr),
-                                style: TextStyle(
-                                  fontWeight: a.kind == 'main' ? FontWeight.w800 : FontWeight.w600,
-                                  height: 1.5,
-                                  color: poster.parchmentInk,
-                                ),
-                              ),
-                            ),
-                          ]),
-                        ),
-                    ]),
-                  ),
-              ]);
-            },
+            data: (s) => _buildHistorySlivers(context, s, maxWidth),
           ),
         // Church milestones (ADR-052): the same cards as Home "Our story",
         // from the same milestonesProvider (no extra listener).
-        if (f.showAboutMilestones)
-          AsyncSection<List<Milestone>>(
-            key: _milestonesKey,
-            provider: milestonesProvider,
-            retry: milestonesProvider,
-            header: SectionTitle(context.tr('churchMilestones'),
-                key: const ValueKey('about-milestones'), icon: Icons.timeline_rounded),
-            isEmpty: (d) => d.isEmpty,
-            loading: const SkeletonList(count: 2, itemHeight: 120),
-            builder: (context, items) => ResponsiveGrid(
-              maxColumns: 2,
-              minItemWidth: 340,
-              equalRowHeights: true,
-              children: [
-                for (final m in items)
-                  HighlightTarget(
-                    highlighted: highlightId != null && highlightId == m.id,
-                    child: MilestoneCard(m, key: ValueKey('aboutCard-${m.id}')),
-                  ),
-              ],
-            ),
-          ),
-        if (f.enabled(Sections.saints))
-          AsyncSection<List<Saint>>(
-            key: _saintsKey,
-            provider: saintsProvider,
-            retry: saintsProvider,
-            header: SectionTitle(context.tr('patronSaints'), icon: Icons.auto_awesome_rounded),
-            isEmpty: (d) => d.isEmpty,
-            builder: (context, saints) => ResponsiveGrid(maxColumns: 2, minItemWidth: 340, equalRowHeights: true, children: [
-              for (final s in saints)
-                HighlightTarget(
-                  highlighted: highlightId != null && highlightId == s.id,
-                  child: SaintCard(s, key: ValueKey('aboutCard-${s.id}')),
-                ),
-            ]),
-          ),
-        if (showServing || showDeparted)
-          HighlightTarget(
-            key: _priestsKey,
-            highlighted: highlightId == 'priests',
-            child: AsyncSection<List<Priest>>(
-              provider: priestsProvider,
-              retry: priestsProvider,
-              builder: (context, rawPriests) {
-                final priests = rawPriests.where((p) => !isTestOrDraftPriest(p)).toList();
-                final serving = showServing ? priests.where((p) => !p.departed).toList() : <Priest>[];
-                final departed = showDeparted ? priests.where((p) => p.departed).toList() : <Priest>[];
-                if (serving.isEmpty && departed.isEmpty && waitingForPages) return const SkeletonList(count: 2);
-                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  if (showServing && (serving.isNotEmpty || (!hasLinkedPages && !waitingForPages))) ...[
-                    SectionTitle(context.tr('priests'), icon: Icons.person_rounded),
-                    if (serving.isEmpty)
-                      const EmptyState()
-                    else
-                      ResponsiveGrid(
-                        equalRowHeights: true,
-                        children: [
-                          for (final p in serving)
-                            HighlightTarget(
-                              highlighted: highlightId != null && highlightId == p.id,
-                              child: PriestCard(p, key: ValueKey('aboutCard-${p.id}')),
-                            ),
-                        ],
-                      ),
-                  ],
-                  if (departed.isNotEmpty) ...[
-                    SectionTitle(context.tr('departedPriests'), icon: Icons.local_florist_rounded),
-                    ResponsiveGrid(
-                      equalRowHeights: true,
-                      children: [
-                        for (final p in departed)
-                          HighlightTarget(
-                            highlighted: highlightId != null && highlightId == p.id,
-                            child: PriestCard(p, key: ValueKey('aboutCard-${p.id}')),
-                          ),
-                      ],
-                    ),
-                  ],
-                ]);
-              },
-            ),
-          ),
+        if (f.showAboutMilestones) ..._buildMilestonesSlivers(context, maxWidth, linked),
+        if (f.enabled(Sections.saints)) ..._buildSaintsSlivers(context, maxWidth, linked),
+        if (showServing || showDeparted) ..._buildPriestsSlivers(context, f, maxWidth, linked),
       ],
     );
   }
@@ -301,15 +397,18 @@ class PriestCard extends StatelessWidget {
   final Priest p;
   const PriestCard(this.p, {super.key});
 
+  static final RegExp _yearRe = RegExp(r'\b(19|20)\d{2}\b');
+  static final RegExp _sentenceSplitRe = RegExp(r'(?<=[.؟!])\s+');
+
   /// Trims a redundant leading ordination sentence from [bio] when the same
   /// ordination year is already displayed in the card metadata row (P2.2).
   static String _trimRedundantOrdination(String bio, String ordinationDate) {
     final trimmed = bio.trim();
     if (trimmed.isEmpty || ordinationDate.trim().isEmpty) return trimmed;
-    final yearMatch = RegExp(r'\b(19|20)\d{2}\b').firstMatch(ordinationDate);
+    final yearMatch = _yearRe.firstMatch(ordinationDate);
     if (yearMatch == null) return trimmed;
     final year = yearMatch.group(0)!;
-    final sentences = trimmed.split(RegExp(r'(?<=[.؟!])\s+'));
+    final sentences = trimmed.split(_sentenceSplitRe);
     if (sentences.length >= 2 &&
         (sentences.first.contains('سيم') || sentences.first.contains('رُسِم') || sentences.first.toLowerCase().contains('ordained')) &&
         sentences.first.contains(year)) {

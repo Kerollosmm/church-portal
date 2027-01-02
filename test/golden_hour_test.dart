@@ -18,6 +18,7 @@ import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
 import 'package:church_portal/ui/pages/home_page.dart' show HaloText, HeroVerse, HomePage;
+import 'package:church_portal/ui/widgets/a11y.dart' show heroMotionToggleVisible;
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/golden.dart';
 import 'package:church_portal/ui/widgets/poster_system.dart';
@@ -1054,7 +1055,140 @@ void main() {
       await tester.pump();
       expect(spy.spyPosition.activeListeners.length, lessThanOrEqualTo(listenersAfterAllActivated));
       // At the bottom of HomePage (HeroStage unmounted by SliverList, Reveal static), zero deferred listeners remain.
-      expect(spy.spyPosition.removedCount, greaterThanOrEqualTo(2));
+      expect(spy.spyPosition.removedCount, greaterThanOrEqualTo(1));
+    });
+
+    testWidgets('HeroStage skips toggle geometry walks when off-screen and coalesces same-frame scroll ticks',
+        (tester) async {
+      MotionEnv.debugIsTestOverride = false;
+      addTearDown(() => MotionEnv.debugIsTestOverride = null);
+      final spy = _SpyScrollController();
+      addTearDown(spy.dispose);
+
+      var geometryChecks = 0;
+      HeroStage.debugOnHeroToggleGeometryCheck = () => geometryChecks++;
+      addTearDown(() => HeroStage.debugOnHeroToggleGeometryCheck = null);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          theme: buildTheme(const Locale('en')).copyWith(platform: TargetPlatform.linux),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: MediaQuery(
+            data: const MediaQueryData(size: Size(1200, 800), disableAnimations: false),
+            child: Scaffold(
+              body: SingleChildScrollView(
+                controller: spy,
+                child: const Column(children: [
+                  SizedBox(
+                    height: 400,
+                    child: HeroStage(
+                      key: ValueKey('stage-short-circuit'),
+                      image: ArtAssets.heroWide,
+                      motion: true,
+                    ),
+                  ),
+                  SizedBox(height: 2600),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      // Initially on-screen: toggle geometry is checked and heroMotionToggleVisible is true.
+      expect(geometryChecks, greaterThanOrEqualTo(1));
+      expect(heroMotionToggleVisible.value, isTrue);
+
+      // Coalesce multiple scroll ticks before a frame into 1 check.
+      geometryChecks = 0;
+      spy.jumpTo(10);
+      spy.jumpTo(20);
+      spy.jumpTo(30);
+      await tester.pump();
+      expect(geometryChecks, 1);
+      expect(heroMotionToggleVisible.value, isTrue);
+
+      // Unchanged scroll offset skips redundant check.
+      geometryChecks = 0;
+      spy.jumpTo(30);
+      await tester.pump();
+      expect(geometryChecks, 0);
+
+      // Scroll HeroStage completely off-screen: heroMotionToggleVisible turns false.
+      spy.jumpTo(1200);
+      await tester.pump();
+      expect(heroMotionToggleVisible.value, isFalse);
+
+      // Subsequent off-screen scroll ticks must perform zero toggle/scrollable geometry walks.
+      geometryChecks = 0;
+      for (final offset in [1400.0, 1700.0, 2000.0]) {
+        spy.jumpTo(offset);
+        await tester.pump();
+      }
+      expect(geometryChecks, 0);
+      expect(heroMotionToggleVisible.value, isFalse);
+
+      // Scrolling back to the top restores toggle visibility accurately.
+      spy.jumpTo(0);
+      await tester.pump();
+      expect(geometryChecks, greaterThanOrEqualTo(1));
+      expect(heroMotionToggleVisible.value, isTrue);
+    });
+
+    testWidgets('Each inactive _DeferredHomeSection registers at most 1 ScrollPosition listener (not 2)',
+        (tester) async {
+      tester.view.physicalSize = const Size(1400, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final spy = _SpyScrollController();
+      addTearDown(spy.dispose);
+      final seed = _seedWith(const {});
+
+      Future<void> pumpBody(Widget body) => tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                repositoryProvider.overrideWithValue(SeedRepository(seed)),
+                featuresReadyProvider.overrideWithValue(true),
+                nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 7, 10 * 60))),
+              ],
+              child: MaterialApp(
+                locale: const Locale('ar'),
+                theme: buildTheme(const Locale('ar')),
+                supportedLocales: const [Locale('ar'), Locale('en')],
+                localizationsDelegates: GlobalMaterialLocalizations.delegates,
+                home: MediaQuery(
+                  data: const MediaQueryData(size: Size(1280, 720), disableAnimations: true),
+                  child: PrimaryScrollController(
+                    controller: spy,
+                    child: Scaffold(body: body),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+      // Measure baseline ScrollPosition listener count for an empty PageBody.
+      await pumpBody(const PageBody(children: [SizedBox(height: 1200)]));
+      await tester.pump();
+      final baseline = spy.spyPosition.activeListeners.length;
+
+      // Mount HomePage on a 1280x720 viewport so below-the-fold
+      // _DeferredHomeSection placeholders stay inactive on initial paint:
+      // each mounted inactive section registers exactly 1 ScrollPosition listener.
+      await pumpBody(const HomePage());
+      final mountedHeroStages = find.byType(HeroStage).evaluate().length;
+      final extraListeners = spy.spyPosition.activeListeners.length - baseline - mountedHeroStages;
+      final deferredCount = find
+          .byWidgetPredicate((w) => w.runtimeType.toString() == '_DeferredHomeSection')
+          .evaluate()
+          .length;
+      expect(deferredCount, greaterThanOrEqualTo(1));
+      expect(extraListeners, deferredCount);
     });
   });
 }

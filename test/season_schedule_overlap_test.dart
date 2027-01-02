@@ -581,5 +581,26 @@ void main() {
         isTrue,
       );
     });
+
+    test('seasonsSupersedingRegularOccurrences attributes exceptions from the merged schedule across 3 seasons and overnight carryovers', () {
+      final seasonA = season('a', 'a_k', cairo(2027, 4, 12), cairo(2027, 4, 18, 23, 59));
+      final seasonB = season('b', 'b_k', cairo(2027, 4, 12), cairo(2027, 4, 18, 23, 59));
+      final seasonC = season('c', 'c_k', cairo(2027, 4, 12), cairo(2027, 4, 18, 23, 59));
+      final regMon = lit('reg-mon', weekday: 1, start: '07:00', end: '09:00', sample: true);
+      final regThuEarly = lit('reg-thu', weekday: 4, start: '01:00', end: '02:00', sample: true);
+      final regFri = lit('reg-fri', weekday: 5, start: '07:00', end: '09:00');
+      final sampleMassA = lit('a-mon', weekday: 1, start: '07:00', end: '09:00', season: 'a_k', sample: true);
+      final sampleVigilA = lit('a-wed-vigil', weekday: 3, start: '23:00', end: '03:00', season: 'a_k', sample: true);
+      final realOtherMonB = lit('b-mon-other', weekday: 1, start: '07:00', end: '09:00', type: 'other', season: 'b_k');
+      final realOtherWedB = lit('b-wed-other', weekday: 3, start: '23:00', end: '23:30', type: 'other', season: 'b_k');
+      final realFriC = lit('c-fri', weekday: 5, start: '07:00', end: '09:00', season: 'c_k');
+
+      final superseding = seasonsSupersedingRegularOccurrences(
+        liturgies: [regMon, regThuEarly, regFri, sampleMassA, sampleVigilA, realOtherMonB, realOtherWedB, realFriC],
+        seasons: [seasonA, seasonB, seasonC],
+        now: cairo(2027, 4, 12, 6),
+      );
+      expect(superseding, {seasonC});
+    });
   });
 }

@@ -231,10 +231,16 @@ void _registerSearchFilterResetTests() {
 
       meetingsCtrl.add(const [_youthMeeting]);
       await _pumpFrames(tester, count: 6);
+      final afterReturnLiturgy = find.byKey(const ValueKey('search-group-liturgy')).evaluate().length;
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('search-group-meeting')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect({
         'filteredLiturgy': filteredLiturgy,
         'afterRemovalLiturgy': afterRemovalLiturgy,
-        'afterReturnLiturgy': find.byKey(const ValueKey('search-group-liturgy')).evaluate().length,
+        'afterReturnLiturgy': afterReturnLiturgy,
         'afterReturnMeeting': find.byKey(const ValueKey('search-group-meeting')).evaluate().length,
       }, {
         'filteredLiturgy': 0,
