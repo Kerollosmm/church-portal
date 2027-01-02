@@ -16,7 +16,6 @@ import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../data/error_reporting.dart';
 import '../../data/readings_store.dart';
-import '../../domain/cairo_time.dart';
 import '../../domain/coptic_calendar.dart';
 import '../../domain/daily_verse.dart';
 import '../../domain/occasion_theme.dart' show ThemePalette;
@@ -990,6 +989,37 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         ),
       );
 
+  ({Verse? verse, bool loading}) _resolveCurrentVerse() {
+    final needsVerse =
+        _selectedTab == 1 || (_dateValid && !_isLoading && (_errorKind != null || _readings == null));
+    if (!needsVerse) return (verse: null, loading: false);
+    final features = ref.watch(featuresProvider);
+    final hasFixedVerse =
+        features.dailyVerse.mode == DailyVerseConfig.fixed && features.dailyVerse.textAr.trim().isNotEmpty;
+    final seasons = features.seasonVerses.isEmpty ? null : ref.watch(seasonsProvider);
+    if (hasFixedVerse) {
+      return (
+        verse: resolveSeasonalVerse(features.dailyVerse, const [], _currentDate, day: _currentDate),
+        loading: false,
+      );
+    }
+    if (seasons != null && !seasons.hasValue && !seasons.hasError) {
+      return (verse: null, loading: true);
+    }
+    final seasonSet = seasons == null
+        ? const <Verse>[]
+        : features.seasonVerses.activeSetForLiturgicalDate(seasons.value ?? const [], _currentDate);
+    if (seasonSet.isNotEmpty) {
+      return (
+        verse: resolveSeasonalVerse(features.dailyVerse, const [], _currentDate,
+            day: _currentDate, seasonSet: seasonSet),
+        loading: false,
+      );
+    }
+    final verseAsync = ref.watch(dailyVerseForDayProvider(dayOfYear(_currentDate)));
+    return (verse: verseAsync.value, loading: !verseAsync.hasValue && !verseAsync.hasError);
+  }
+
   @override
   Widget build(BuildContext context) {
     debugOnReadingsPageBuild?.call();
@@ -1021,20 +1051,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       description: _dateValid ? 'القراءات الكنسية اليومية (القطمارس) — $coptic — $_currentIso' : null,
     );
     final textScale = ref.watch(readingTextScaleProvider);
-    final versesAsync = ref.watch(dailyVersesProvider);
-    final verses = versesAsync.value ?? const [];
-    final features = ref.watch(featuresProvider);
-    final hasFixedVerse =
-        features.dailyVerse.mode == DailyVerseConfig.fixed && features.dailyVerse.textAr.trim().isNotEmpty;
-    final seasons = features.seasonVerses.isEmpty ? null : ref.watch(seasonsProvider);
-    final seasonsLoading = !hasFixedVerse && seasons != null && !seasons.hasValue && !seasons.hasError;
-    final noon = CairoTime.at(_currentDate.year, _currentDate.month, _currentDate.day, 12 * 60);
-    final seasonSet = (seasons == null || seasonsLoading)
-        ? const <Verse>[]
-        : features.seasonVerses.activeSetForLiturgicalDate(seasons.value ?? const [], _currentDate);
-    final verse = seasonsLoading
-        ? null
-        : resolveSeasonalVerse(features.dailyVerse, verses, noon, day: _currentDate, seasonSet: seasonSet);
+    final resolvedVerse = _resolveCurrentVerse();
+    final verse = resolvedVerse.verse;
+    final versesLoading = resolvedVerse.loading;
 
     final osTextScaler = MediaQuery.textScalerOf(context);
     final osScale = osTextScaler.scale(16) / 16;
@@ -1045,8 +1064,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final tomorrowIso = _formatIso(todayUtc.add(const Duration(days: 1)));
     final isTomorrow = _currentIso == tomorrowIso;
 
-    final versesLoading =
-        !hasFixedVerse && (seasonsLoading || (seasonSet.isEmpty && !versesAsync.hasValue && !versesAsync.hasError));
     final readingsTheme = _memoizedReadingsTheme(context, pal, isLocalDark: isLocalDark);
     final chrome = _buildHeader(
       context,

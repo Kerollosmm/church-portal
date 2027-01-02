@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
@@ -580,13 +581,36 @@ class CustomNavReadyNotifier extends Notifier<bool> {
     return false;
   }
 }
+/// Raw bytes of the bundled verse-of-the-day asset (`assets/verses/daily_verses.json`),
+/// loaded at most once after [dailyVersesIdleGateProvider] resolves.
+final dailyVersesRawBytesProvider = FutureProvider<Uint8List>((ref) async {
+  await ref.read(dailyVersesIdleGateProvider)();
+  final data = await rootBundle.load(dailyVersesAsset);
+  return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+});
+
+/// Whether [dailyVerseForDayProvider] slices and decodes only the requested
+/// day's JSON entry from [dailyVersesRawBytesProvider] instead of decoding all
+/// 366 verses. Defaults to `kIsWeb` so Flutter Web avoids full-file UI-thread
+/// decoding while native `NotifyPlanner` and existing VM tests keep the full list.
+final useSingleDayVerseParserProvider = Provider<bool>((ref) => kIsWeb);
+
 /// The bundled verse-of-the-day list (assets/verses/daily_verses.json).
 /// Read as bytes and decoded here (no `compute` isolate) so it also works in
 /// widget tests, where it is usually overridden.
 final dailyVersesProvider = FutureProvider<List<Verse>>((ref) async {
-  await ref.read(dailyVersesIdleGateProvider)();
-  final data = await rootBundle.load(dailyVersesAsset);
-  return parseDailyVerses(utf8.decode(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes)));
+  final bytes = await ref.watch(dailyVersesRawBytesProvider.future);
+  return parseDailyVerses(utf8.decode(bytes));
+});
+
+/// Resolves a single bundled verse for 1-based [day] (1–366).
+final dailyVerseForDayProvider = FutureProvider.family<Verse?, int>((ref, day) async {
+  if (ref.watch(useSingleDayVerseParserProvider)) {
+    final bytes = await ref.watch(dailyVersesRawBytesProvider.future);
+    return parseDailyVerseAtIndexFromBytes(bytes, day);
+  }
+  final verses = await ref.watch(dailyVersesProvider.future);
+  return verses.isEmpty ? null : verses[(day - 1) % verses.length];
 });
 
 /// Ticks every 30 s so time-based UI (next mass, "available today") stays fresh.

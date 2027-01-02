@@ -8,6 +8,7 @@
 // (docs/CONTENT_SOURCES.md).
 
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'cairo_time.dart';
 
@@ -52,20 +53,196 @@ String capitalizeVerseStart(String text) =>
 
 String _str(Object? v) => v is String ? v : '';
 
+Verse? _parseVerseMap(Object? v) {
+  if (v is! Map || v['textAr'] is! String || v['refAr'] is! String) return null;
+  final textAr = v['textAr'] as String;
+  if (textAr.trim().isEmpty) return null;
+  return Verse(
+    textAr: textAr,
+    refAr: v['refAr'] as String,
+    refEn: _str(v['refEn']),
+    textEn: _str(v['textEn']),
+  );
+}
+
 /// Parses the bundled asset; malformed entries are skipped.
 List<Verse> parseDailyVerses(String json) {
   final raw = jsonDecode(json);
   final list = raw is Map ? raw['verses'] : null;
   if (list is! List) return const [];
   return [
-    for (final v in list)
-      if (v is Map && v['textAr'] is String && v['refAr'] is String && (v['textAr'] as String).trim().isNotEmpty)
-        Verse(
-            textAr: v['textAr'] as String,
-            refAr: v['refAr'] as String,
-            refEn: _str(v['refEn']),
-            textEn: _str(v['textEn'])),
+    for (final v in list) ?_parseVerseMap(v),
   ];
+}
+
+const _quote = 0x22;
+const _backslash = 0x5C;
+const _lbrace = 0x7B;
+const _rbrace = 0x7D;
+const _lbracket = 0x5B;
+const _rbracket = 0x5D;
+const _colon = 0x3A;
+const _comma = 0x2C;
+const _versesKeyBytes = [0x76, 0x65, 0x72, 0x73, 0x65, 0x73]; // "verses"
+
+int _skipSpaces(List<int> data, int i) {
+  final len = data.length;
+  while (i < len) {
+    final b = data[i];
+    if (b != 0x20 && b != 0x09 && b != 0x0A && b != 0x0D) break;
+    i++;
+  }
+  return i;
+}
+
+int _skipStringEnd(List<int> data, int quoteIndex) {
+  final len = data.length;
+  var i = quoteIndex + 1;
+  while (i < len) {
+    final b = data[i];
+    if (b == _backslash) {
+      i += 2;
+      continue;
+    }
+    if (b == _quote) return i + 1;
+    i++;
+  }
+  return -1;
+}
+
+bool _matchesAsciiKey(List<int> data, int start, int end, List<int> key) {
+  if (end - start != key.length) return false;
+  for (var k = 0; k < key.length; k++) {
+    if (data[start + k] != key[k]) return false;
+  }
+  return true;
+}
+
+int _findVersesArrayStart(List<int> data) {
+  final len = data.length;
+  var i = _skipSpaces(data, 0);
+  if (i >= len || data[i] != _lbrace) return -1;
+  i++;
+  var depth = 1;
+  while (i < len && depth > 0) {
+    final b = data[i];
+    if (b == _quote) {
+      final strEnd = _skipStringEnd(data, i);
+      if (strEnd < 0) return -1;
+      final afterKey = _skipSpaces(data, strEnd);
+      if (depth == 1 && afterKey < len && data[afterKey] == _colon) {
+        if (_matchesAsciiKey(data, i + 1, strEnd - 1, _versesKeyBytes)) {
+          final arrStart = _skipSpaces(data, afterKey + 1);
+          return (arrStart < len && data[arrStart] == _lbracket) ? arrStart + 1 : -1;
+        }
+      }
+      i = strEnd;
+      continue;
+    }
+    if (b == _lbrace || b == _lbracket) depth++;
+    if (b == _rbrace || b == _rbracket) depth--;
+    i++;
+  }
+  return -1;
+}
+
+int _scanObjectEnd(List<int> data, int start) {
+  final len = data.length;
+  var depth = 0;
+  var inString = false;
+  var i = start;
+  while (i < len) {
+    final b = data[i];
+    if (inString) {
+      if (b == _backslash) {
+        i += 2;
+        continue;
+      }
+      if (b == _quote) inString = false;
+    } else if (b == _quote) {
+      inString = true;
+    } else if (b == _lbrace) {
+      depth++;
+    } else if (b == _rbrace) {
+      depth--;
+      if (depth == 0) return i + 1;
+    }
+    i++;
+  }
+  return -1;
+}
+
+({int start, int end})? _findVerseBounds(List<int> data, int targetIndex) {
+  final arrayStart = _findVersesArrayStart(data);
+  if (arrayStart < 0) return null;
+  final len = data.length;
+  var i = arrayStart;
+  var index = 0;
+  while (i < len) {
+    i = _skipSpaces(data, i);
+    if (i >= len || data[i] != _lbrace) return null;
+    final objEnd = _scanObjectEnd(data, i);
+    if (objEnd < 0) return null;
+    if (index == targetIndex) return (start: i, end: objEnd);
+    index++;
+    i = _skipSpaces(data, objEnd);
+    if (i >= len || data[i] != _comma) return null;
+    i++;
+  }
+  return null;
+}
+
+Verse? _tryDecodeVerseSlice(String slice) {
+  try {
+    return _parseVerseMap(jsonDecode(slice));
+  } on FormatException {
+    return null;
+  }
+}
+
+Verse? _fallbackVerseForDay(String rawJson, int dayOfYear) {
+  try {
+    final verses = parseDailyVerses(rawJson);
+    if (verses.isEmpty) return null;
+    return verses[(dayOfYear - 1) % verses.length];
+  } on FormatException {
+    return null;
+  }
+}
+
+/// Parses only the single verse for 1-based [dayOfYear] (1–366) from [rawJson],
+/// falling back to [parseDailyVerses] with modulo indexing on edge cases.
+Verse? parseDailyVerseAtIndex(String rawJson, int dayOfYear) {
+  if (dayOfYear >= 1) {
+    final bounds = _findVerseBounds(rawJson.codeUnits, dayOfYear - 1);
+    if (bounds != null) {
+      final verse = _tryDecodeVerseSlice(rawJson.substring(bounds.start, bounds.end));
+      if (verse != null) return verse;
+    }
+  }
+  return _fallbackVerseForDay(rawJson, dayOfYear);
+}
+
+/// Parses only the single verse for 1-based [dayOfYear] (1–366) directly from
+/// UTF-8 [bytes], avoiding full-file UTF-8 and JSON decoding on the UI thread.
+Verse? parseDailyVerseAtIndexFromBytes(Uint8List bytes, int dayOfYear) {
+  if (dayOfYear >= 1) {
+    final bounds = _findVerseBounds(bytes, dayOfYear - 1);
+    if (bounds != null) {
+      try {
+        final slice = utf8.decode(Uint8List.sublistView(bytes, bounds.start, bounds.end));
+        final verse = _tryDecodeVerseSlice(slice);
+        if (verse != null) return verse;
+      } on FormatException {
+        // Fall through to full decode fallback.
+      }
+    }
+  }
+  try {
+    return _fallbackVerseForDay(utf8.decode(bytes), dayOfYear);
+  } on FormatException {
+    return null;
+  }
 }
 
 /// Day of the year (1–366) of the Cairo calendar date of [instant]: changes
