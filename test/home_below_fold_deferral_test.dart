@@ -612,5 +612,54 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'frame-budgeted activation queue activates at most 1 deferred section per frame and drains remaining visible slots',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final repo = _buildRepo(followSeason: false);
+        final locale = ValueNotifier<Locale>(const Locale('ar'));
+        addTearDown(locale.dispose);
+
+        final activatedInFrame = <Object>[];
+        final allActivated = <Object>[];
+        HomePage.debugOnDeferredSectionActivated = (key) {
+          activatedInFrame.add(key);
+          allActivated.add(key);
+        };
+        addTearDown(() => HomePage.debugOnDeferredSectionActivated = null);
+
+        await tester.pumpWidget(_shellHomeApp(repo: repo, localeNotifier: locale));
+        await tester.pumpAndSettle();
+        expect(allActivated, isEmpty);
+
+        // Jump straight into the middle of the page so multiple deferred sections enter the viewport at once.
+        final scrollable = find.descendant(of: find.byType(PageBody), matching: find.byType(Scrollable)).first;
+        final position = tester.state<ScrollableState>(scrollable).position;
+        position.jumpTo(900);
+
+        // Pump frame-by-frame: no single frame may activate more than 1 deferred section.
+        for (var frame = 0; frame < 8; frame++) {
+          activatedInFrame.clear();
+          await tester.pump();
+          expect(
+            activatedInFrame.length,
+            lessThanOrEqualTo(1),
+            reason: 'Frame $frame activated ${activatedInFrame.length} sections: $activatedInFrame',
+          );
+        }
+
+        // After settling, every visible section at this offset is rendered and subscribed at most once.
+        await tester.pumpAndSettle();
+        expect(allActivated.length, greaterThanOrEqualTo(2));
+        expect(repo.liturgiesCalls, lessThanOrEqualTo(1));
+        expect(repo.alertsCalls, lessThanOrEqualTo(1));
+        expect(repo.pagesCalls, lessThanOrEqualTo(1));
+        expect(repo.saintsCalls, lessThanOrEqualTo(1));
+      },
+    );
   });
 }

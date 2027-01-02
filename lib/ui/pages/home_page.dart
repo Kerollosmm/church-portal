@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -40,6 +41,9 @@ const Map<String, List<String>> _homeStrings = {
 class HomePage extends ConsumerWidget {
   @visibleForTesting
   final bool? isWebOverride;
+
+  @visibleForTesting
+  static void Function(Object storageKey)? debugOnDeferredSectionActivated;
 
   const HomePage({super.key, this.isWebOverride});
 
@@ -182,11 +186,171 @@ class _DeferredHomeSection extends ConsumerStatefulWidget {
   ConsumerState<_DeferredHomeSection> createState() => _DeferredHomeSectionState();
 }
 
+/// Frame-budgeted queue that activates at most one [_DeferredHomeSectionState]
+/// per frame to avoid multi-section synchronous mount bursts mid-scroll.
+/// Sections actually intersecting the viewport (`visibleViewportFraction > 0`)
+/// take priority ahead of lead-only pre-warm slots, and lead-only slots wait
+/// until active scrolling settles before draining one per frame.
+class _DeferredSectionActivationQueue {
+  static final List<_DeferredHomeSectionState> _pending = <_DeferredHomeSectionState>[];
+  static bool _frameScheduled = false;
+  static int _frameCallbackId = 0;
+  static bool _drainedThisFrame = false;
+  static bool _draining = false;
+  static ValueNotifier<bool>? _scrollIdleNotifier;
+
+  static void enqueue(_DeferredHomeSectionState state) {
+    if (state._active || !state.mounted) return;
+    if (!_pending.contains(state)) _pending.add(state);
+    if (!_draining) _scheduleDrain();
+  }
+
+  /// Claims the current frame's single-section activation budget for a section
+  /// newly mounted by `SliverList` after the user has scrolled, provided no
+  /// other section has activated this frame and no earlier section is waiting.
+  static bool tryClaimFrameBudget() {
+    if (_drainedThisFrame || _pending.isNotEmpty) return false;
+    _drainedThisFrame = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _drainedThisFrame = false);
+    return true;
+  }
+
+  static void remove(_DeferredHomeSectionState state) {
+    _pending.remove(state);
+    if (_pending.isEmpty) {
+      _detachScrollIdleListener();
+      if (_frameScheduled) {
+        SchedulerBinding.instance.cancelFrameCallbackWithId(_frameCallbackId);
+        _frameScheduled = false;
+      }
+    }
+  }
+
+  static void _detachScrollIdleListener() {
+    _scrollIdleNotifier?.removeListener(_onScrollIdleChanged);
+    _scrollIdleNotifier = null;
+  }
+
+  static void _armScrollIdleListener(ValueNotifier<bool> notifier) {
+    if (_scrollIdleNotifier == notifier) return;
+    _detachScrollIdleListener();
+    _scrollIdleNotifier = notifier;
+    notifier.addListener(_onScrollIdleChanged);
+  }
+
+  static void _onScrollIdleChanged() {
+    if (_scrollIdleNotifier?.value ?? false) return;
+    _detachScrollIdleListener();
+    if (_pending.isNotEmpty) _scheduleNextFrame();
+  }
+
+  static ValueNotifier<bool>? _activeScrollingNotifier() {
+    for (final state in _pending) {
+      final notifier = state.viewportScrollPosition?.isScrollingNotifier;
+      if (notifier != null && notifier.value) return notifier;
+    }
+    return null;
+  }
+
+  static void _scheduleDrain() {
+    if (_pending.isEmpty) return;
+    final binding = SchedulerBinding.instance;
+    if (binding.schedulerPhase == SchedulerPhase.transientCallbacks && !_drainedThisFrame) {
+      _drainOne();
+      return;
+    }
+    _scheduleNextFrame();
+  }
+
+  static void _drainOne() {
+    _pending.removeWhere((s) => !s.mounted || s._active);
+    if (_pending.isEmpty) {
+      _detachScrollIdleListener();
+      return;
+    }
+
+    if (_drainedThisFrame) {
+      _scheduleNextFrameIfNeeded();
+      return;
+    }
+
+    _draining = true;
+    try {
+      for (var i = 0; i < _pending.length; i++) {
+        _pending[i].refreshViewportVisibilityIfStale();
+      }
+    } finally {
+      _draining = false;
+    }
+    _pending.removeWhere((s) => !s.mounted || s._active);
+    if (_pending.isEmpty) {
+      _detachScrollIdleListener();
+      return;
+    }
+
+    // Prioritize sections genuinely intersecting the viewport ahead of
+    // lead-only pre-warm slots, picking the in-viewport section with the
+    // lowest focal distance (with top-exit urgency from ViewportVisibility).
+    var targetIndex = -1;
+    var bestScore = double.infinity;
+    for (var i = 0; i < _pending.length; i++) {
+      final s = _pending[i];
+      if (s.visibleViewportFraction <= 0) continue;
+      if (targetIndex == -1 || s.viewportCenterDistance < bestScore) {
+        targetIndex = i;
+        bestScore = s.viewportCenterDistance;
+      }
+    }
+    if (targetIndex == -1) {
+      final scrollingNotifier = _activeScrollingNotifier();
+      if (scrollingNotifier != null) {
+        _armScrollIdleListener(scrollingNotifier);
+        return;
+      }
+      targetIndex = 0;
+    }
+
+    _drainedThisFrame = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _drainedThisFrame = false);
+    final target = _pending.removeAt(targetIndex);
+    target._commitActivation();
+
+    _scheduleNextFrameIfNeeded();
+  }
+
+  static void _scheduleNextFrameIfNeeded() {
+    if (_pending.isEmpty) {
+      _detachScrollIdleListener();
+      return;
+    }
+    if (_pending.any((s) => s.visibleViewportFraction > 0)) {
+      _scheduleNextFrame();
+      return;
+    }
+    final scrollingNotifier = _activeScrollingNotifier();
+    if (scrollingNotifier != null) {
+      _armScrollIdleListener(scrollingNotifier);
+    } else {
+      _scheduleNextFrame();
+    }
+  }
+
+  static void _scheduleNextFrame() {
+    if (_frameScheduled || _pending.isEmpty) return;
+    _frameScheduled = true;
+    _frameCallbackId = SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _frameScheduled = false;
+      _drainOne();
+    });
+  }
+}
+
 class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
     with ViewportVisibility<_DeferredHomeSection> {
+  static const double _scrollDeltaHysteresis = 2.0;
+
   bool _active = false;
   bool _restored = false;
-  ScrollPosition? _scrollPosition;
   bool _userScrolled = false;
 
   @override
@@ -195,10 +359,9 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
   @override
   bool get shouldTrackViewportVisibility => !_active;
 
-  void _detachScrollListeners() {
-    detachViewportVisibility();
-    _scrollPosition?.removeListener(_onScroll);
-    _scrollPosition = null;
+  bool _hasScrolledPastThreshold() {
+    final pos = viewportScrollPosition;
+    return pos != null && pos.hasPixels && pos.pixels.abs() >= _scrollDeltaHysteresis;
   }
 
   @override
@@ -207,59 +370,69 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
       _restored = true;
       if (PageStorage.maybeOf(context)?.readState(context, identifier: ('deferredHome', widget.storageKey)) == true) {
         _active = true;
+      } else {
+        final pos = Scrollable.maybeOf(context)?.position;
+        if (pos != null && pos.hasPixels && pos.pixels.abs() >= _scrollDeltaHysteresis) {
+          _userScrolled = true;
+          if (_DeferredSectionActivationQueue.tryClaimFrameBudget()) {
+            _active = true;
+            PageStorage.maybeOf(context)?.writeState(context, true, identifier: ('deferredHome', widget.storageKey));
+            HomePage.debugOnDeferredSectionActivated?.call(widget.storageKey);
+          }
+        }
       }
     }
     super.didChangeDependencies();
     if (_active) {
-      _detachScrollListeners();
+      detachViewportVisibility();
       return;
     }
-    final position = Scrollable.maybeOf(context)?.position;
-    if (position != null && position.hasPixels && position.pixels != 0) {
+    if (_hasScrolledPastThreshold()) {
       _userScrolled = true;
     }
-    if (position == _scrollPosition) return;
-    _scrollPosition?.removeListener(_onScroll);
-    _scrollPosition = position;
-    _scrollPosition?.addListener(_onScroll);
   }
 
   @override
   void dispose() {
-    _detachScrollListeners();
+    _DeferredSectionActivationQueue.remove(this);
     super.dispose();
   }
 
-  void _onScroll() {
-    if (_active) return;
-    if ((_scrollPosition?.pixels ?? 0) != 0) {
-      _userScrolled = true;
-      if (visibleInViewport && !_active) _activate();
-    }
+  void _enqueueActivation() {
+    if (_active || !mounted) return;
+    _DeferredSectionActivationQueue.enqueue(this);
   }
 
-  bool _isInInitialViewport() {
-    final box = context.findRenderObject();
-    if (box is! RenderBox || !box.hasSize || !box.attached) return false;
-    final top = box.localToGlobal(Offset.zero).dy;
-    final screen = MediaQuery.sizeOf(context).height;
-    return top < screen && top + box.size.height > 0;
-  }
-
-  void _activate() {
+  void _commitActivation() {
     if (_active || !mounted) return;
     _active = true;
-    _detachScrollListeners();
+    detachViewportVisibility();
     PageStorage.maybeOf(context)?.writeState(context, true, identifier: ('deferredHome', widget.storageKey));
+    HomePage.debugOnDeferredSectionActivated?.call(widget.storageKey);
     setState(() {});
   }
 
   @override
   void onViewportVisibility(bool visible) {
+    // Activation eligibility is evaluated in onViewportChecked() so both
+    // initial visibility and subsequent scroll transitions share one path.
+  }
+
+  @override
+  void onViewportChecked() {
+    if (_active) return;
+    if (!_userScrolled && _hasScrolledPastThreshold()) {
+      _userScrolled = true;
+    }
     // Before scrolling, only activate placeholders that genuinely intersect
     // the visible viewport (e.g. tall desktop displays), avoiding eager
     // activation of items merely sitting within [viewportLead] on first layout.
-    if (visible && (_userScrolled || _isInInitialViewport())) _activate();
+    if (!visibleInViewport) return;
+    if (!_userScrolled) {
+      if (visibleViewportFraction > 0) _commitActivation();
+      return;
+    }
+    _enqueueActivation();
   }
 
   @override

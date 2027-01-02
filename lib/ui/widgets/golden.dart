@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/content_ready.dart';
@@ -455,6 +456,13 @@ mixin ViewportVisibility<T extends StatefulWidget> on State<T> {
   ScrollPosition? _position;
   bool visibleInViewport = false;
   double visibleViewportFraction = 0.0;
+  double viewportCenterDistance = double.infinity;
+  double? _lastCheckedPixels;
+  double? _lastEffectiveTop;
+  bool _checkedThisFrame = false;
+  bool _scrollFrameCheckScheduled = false;
+  bool _postFrameCheckScheduled = false;
+  int _scrollFrameCallbackId = 0;
 
   /// Active enclosing [ScrollPosition], if any.
   ScrollPosition? get viewportScrollPosition => _position;
@@ -477,8 +485,25 @@ mixin ViewportVisibility<T extends StatefulWidget> on State<T> {
 
   /// Detaches the active [ScrollPosition] listener immediately.
   void detachViewportVisibility() {
-    _position?.removeListener(_check);
+    _position?.removeListener(_onScrollPositionChanged);
     _position = null;
+    _lastCheckedPixels = null;
+    _lastEffectiveTop = null;
+    _checkedThisFrame = false;
+    if (_scrollFrameCheckScheduled) {
+      SchedulerBinding.instance.cancelFrameCallbackWithId(_scrollFrameCallbackId);
+      _scrollFrameCheckScheduled = false;
+    }
+  }
+
+  /// Coalesces post-frame layout/mount visibility checks to at most once per frame.
+  void scheduleViewportCheck() {
+    if (_postFrameCheckScheduled || !shouldTrackViewportVisibility) return;
+    _postFrameCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _postFrameCheckScheduled = false;
+      _check(force: true);
+    });
   }
 
   @override
@@ -490,20 +515,78 @@ mixin ViewportVisibility<T extends StatefulWidget> on State<T> {
     }
     final p = Scrollable.maybeOf(context)?.position;
     if (p != _position) {
-      _position?.removeListener(_check);
+      _position?.removeListener(_onScrollPositionChanged);
       _position = p;
-      _position?.addListener(_check);
+      _lastCheckedPixels = null;
+      _lastEffectiveTop = null;
+      _checkedThisFrame = false;
+      _position?.addListener(_onScrollPositionChanged);
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+    scheduleViewportCheck();
   }
 
-  void _check() {
+  void _onScrollPositionChanged() {
+    if (!shouldTrackViewportVisibility) {
+      detachViewportVisibility();
+      return;
+    }
+    if (!mounted) return;
+    final pos = _position;
+    final pixels = pos != null && pos.hasPixels ? pos.pixels : null;
+    if (pixels != null && _lastCheckedPixels == pixels) return;
+
+    final binding = SchedulerBinding.instance;
+    if (binding.schedulerPhase == SchedulerPhase.idle) {
+      if (_scrollFrameCheckScheduled) return;
+      _scrollFrameCheckScheduled = true;
+      _scrollFrameCallbackId = binding.scheduleFrameCallback((_) {
+        _scrollFrameCheckScheduled = false;
+        _check();
+      });
+      return;
+    }
+
+    if (_checkedThisFrame) {
+      scheduleViewportCheck();
+      return;
+    }
+    _check();
+  }
+
+  /// Refreshes visibility immediately if the attached [ScrollPosition] has
+  /// moved since the last check; no-op when already up to date for this offset.
+  void refreshViewportVisibilityIfStale() => _check();
+
+  void _check({bool force = false}) {
     if (!mounted || !shouldTrackViewportVisibility) return;
+    final pos = _position;
+    final pixels = pos != null && pos.hasPixels ? pos.pixels : null;
+    if (!force && pixels != null && _lastCheckedPixels == pixels) return;
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize || !box.attached) return;
     final height = box.size.height;
     if (height <= 0) return;
-    final top = box.localToGlobal(Offset.zero).dy;
+    final prevPixels = _lastCheckedPixels;
+    final prevTop = _lastEffectiveTop;
+    _lastCheckedPixels = pixels;
+    if (!_checkedThisFrame) {
+      _checkedThisFrame = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _checkedThisFrame = false);
+    }
+    var top = box.localToGlobal(Offset.zero).dy;
+    // During transientCallbacks (before SliverList flushes layout for the new
+    // scroll offset), a sliver child's RenderBox still reports its previous
+    // frame's top offset. Adjust by the scroll delta when top has not moved yet.
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.transientCallbacks &&
+        pixels != null &&
+        prevPixels != null &&
+        prevTop != null) {
+      final scrollDelta = pixels - prevPixels;
+      if (scrollDelta.abs() >= 2.0 && ((top - prevTop) + scrollDelta).abs() > scrollDelta.abs() * 0.5) {
+        top -= scrollDelta;
+      }
+    }
+    _lastEffectiveTop = top;
     final screen = MediaQuery.sizeOf(context).height;
     final v = top < screen + viewportLead && top + height > -viewportLead;
     final overlap = math.max(0.0, math.min(top + height, screen) - math.max(top, 0.0));
@@ -512,6 +595,9 @@ mixin ViewportVisibility<T extends StatefulWidget> on State<T> {
     final prevFraction = visibleViewportFraction;
     visibleInViewport = v;
     visibleViewportFraction = fraction;
+    var focalDist = ((top + height * 0.5) - screen * 0.40).abs();
+    if (fraction > 0 && top < screen * 0.20) focalDist -= 120.0;
+    viewportCenterDistance = focalDist;
     if (v != prevVisible) onViewportVisibility(v);
     if (fraction != prevFraction) onViewportFractionChanged(fraction);
     onViewportChecked();
@@ -622,7 +708,7 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin, Vi
   void didUpdateWidget(covariant Reveal oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!_static && !_revealed) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+      scheduleViewportCheck();
     }
   }
 
@@ -651,12 +737,12 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin, Vi
   Widget build(BuildContext context) {
     if (_static || _settled) return widget.child;
     if (_c.value == 0) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+      scheduleViewportCheck();
     }
     final curve = _revealCurve;
     return NotificationListener<SizeChangedLayoutNotification>(
       onNotification: (_) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+        scheduleViewportCheck();
         return true;
       },
       child: SizeChangedLayoutNotifier(
@@ -769,6 +855,9 @@ class HeroStage extends StatefulWidget {
   @visibleForTesting
   static VoidCallback? debugOnHeroDomLoad;
 
+  @visibleForTesting
+  static VoidCallback? debugOnHeroToggleGeometryCheck;
+
   @override
   State<HeroStage> createState() => _HeroStageState();
 }
@@ -871,7 +960,7 @@ class _HeroStageState extends State<HeroStage>
     if (_scrollIdleNotifier?.value ?? false) return;
     _detachScrollIdleListener();
     if (!mounted) return;
-    _check();
+    _check(force: true);
     _loadDesktopLayers();
   }
 
@@ -987,18 +1076,21 @@ class _HeroStageState extends State<HeroStage>
   void onViewportChecked() => _syncHeroToggleVisible();
 
   void _syncHeroToggleVisible() {
+    if (!visibleInViewport || !mounted || !_canAnimate) {
+      setHeroMotionToggleVisible(this, visible: false);
+      return;
+    }
+    HeroStage.debugOnHeroToggleGeometryCheck?.call();
     var visible = false;
-    if (mounted && _canAnimate) {
-      final toggleBox = _toggleKey.currentContext?.findRenderObject();
-      if (toggleBox is RenderBox && toggleBox.hasSize && toggleBox.attached) {
-        final top = toggleBox.localToGlobal(Offset.zero).dy;
-        final bottom = top + toggleBox.size.height;
-        final scrollBox = Scrollable.maybeOf(context)?.context.findRenderObject();
-        final hasScroll = scrollBox is RenderBox && scrollBox.hasSize && scrollBox.attached;
-        final viewTop = hasScroll ? scrollBox.localToGlobal(Offset.zero).dy : 0.0;
-        final viewBottom = hasScroll ? viewTop + scrollBox.size.height : MediaQuery.sizeOf(context).height;
-        visible = top >= viewTop - 4 && bottom <= viewBottom + 4;
-      }
+    final toggleBox = _toggleKey.currentContext?.findRenderObject();
+    if (toggleBox is RenderBox && toggleBox.hasSize && toggleBox.attached) {
+      final top = toggleBox.localToGlobal(Offset.zero).dy;
+      final bottom = top + toggleBox.size.height;
+      final scrollBox = Scrollable.maybeOf(context)?.context.findRenderObject();
+      final hasScroll = scrollBox is RenderBox && scrollBox.hasSize && scrollBox.attached;
+      final viewTop = hasScroll ? scrollBox.localToGlobal(Offset.zero).dy : 0.0;
+      final viewBottom = hasScroll ? viewTop + scrollBox.size.height : MediaQuery.sizeOf(context).height;
+      visible = top >= viewTop - 4 && bottom <= viewBottom + 4;
     }
     setHeroMotionToggleVisible(this, visible: visible);
   }
