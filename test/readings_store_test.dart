@@ -1317,5 +1317,137 @@ void main() {
       expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), '2026-07-15');
       expect(await store.countCachedWindowDays(todayCairo: today), 7);
     });
+
+    test(
+      'prefetchForegroundWindow persists 7 Hosting days lazily without _memoryCache hydration and batches cacheRevision',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          '${ReadingsStore.prefix}2026-07-12': jsonEncode({...hostingJson, 'date': '2026-07-12'}),
+        });
+        var decodeCalls = 0;
+        var httpCalls = 0;
+        final store = ReadingsStore(
+          baseUrl: 'https://hosting.example',
+          onCacheDecode: (_) => decodeCalls++,
+          client: MockClient((req) async {
+            httpCalls++;
+            final iso = req.url.pathSegments.last.replaceAll('.json', '');
+            return http.Response.bytes(utf8.encode(jsonEncode({...hostingJson, 'date': iso})), 200);
+          }),
+        );
+        var revisions = 0;
+        store.cacheRevision.addListener(() => revisions++);
+
+        final today = DateTime.utc(2026, 7, 15, 10, 0);
+        expect(await store.prefetchForegroundWindow(todayCairo: today), isTrue);
+        expect(httpCalls, 7);
+        expect(decodeCalls, 0);
+        expect(store.memoryCacheLength, 0);
+        expect(store.unpersistedRawPayloadCount, 0);
+        expect(revisions, 1);
+        expect(await store.countCachedWindowDays(todayCairo: today), 7);
+
+        // First interactive fetch decodes lazily from persisted storage (0 extra HTTP).
+        final first = await store.fetchReadings('2026-07-15');
+        expect(first, isA<ReadingsLoaded>());
+        final loaded = first as ReadingsLoaded;
+        expect(loaded.fromCache, isTrue);
+        expect(loaded.persisted, isTrue);
+        expect(httpCalls, 7);
+        expect(decodeCalls, 1);
+        expect(store.memoryCacheLength, 1);
+        expect(store.isInMemoryCache('2026-07-15'), isTrue);
+
+        // Second interactive fetch hits _memoryCache without re-decoding.
+        final second = await store.fetchReadings('2026-07-15');
+        expect(second, isA<ReadingsLoaded>());
+        expect(decodeCalls, 1);
+        expect(httpCalls, 7);
+      },
+    );
+
+    test(
+      'persist-only prefetch retains failed-write raw payload lazily and retries or serves interactively with zero extra HTTP',
+      () async {
+        final innerPrefs = await SharedPreferences.getInstance();
+        var failDay17 = true;
+        final fakePrefs = _FailingSetStringPrefs(
+          innerPrefs,
+          shouldFailKey: (k) => failDay17 && k == '${ReadingsStore.prefix}2026-07-17',
+        );
+        var httpCalls = 0;
+        var decodeCalls = 0;
+        final store = ReadingsStore(
+          baseUrl: 'https://hosting.example',
+          prefsProvider: () async => fakePrefs,
+          onCacheDecode: (_) => decodeCalls++,
+          client: MockClient((req) async {
+            httpCalls++;
+            final iso = req.url.pathSegments.last.replaceAll('.json', '');
+            return http.Response.bytes(utf8.encode(jsonEncode({...hostingJson, 'date': iso})), 200);
+          }),
+        );
+
+        final today = DateTime.utc(2026, 7, 15, 10, 0);
+        expect(await store.prefetchForegroundWindow(todayCairo: today), isFalse);
+        expect(httpCalls, 7);
+        expect(decodeCalls, 0);
+        expect(store.memoryCacheLength, 0);
+        expect(store.unpersistedRawPayloadCount, 1);
+        expect(await store.countCachedWindowDays(todayCairo: today), 6);
+
+        // Retry without viewing day 17: persists from _unpersistedRawPayloads with 0 extra HTTP and 0 decodes.
+        failDay17 = false;
+        expect(await store.prefetchForegroundWindow(todayCairo: today), isTrue);
+        expect(httpCalls, 7);
+        expect(decodeCalls, 0);
+        expect(store.memoryCacheLength, 0);
+        expect(store.unpersistedRawPayloadCount, 0);
+        expect(await store.countCachedWindowDays(todayCairo: today), 7);
+
+        // Interactive fallback when a day is still unpersisted decodes lazily with 0 extra HTTP.
+        SharedPreferences.setMockInitialValues({});
+        final innerPrefs2 = await SharedPreferences.getInstance();
+        final fakePrefs2 = _FailingSetStringPrefs(
+          innerPrefs2,
+          shouldFailKey: (k) => k == '${ReadingsStore.prefix}2026-07-17',
+        );
+        var httpCalls2 = 0;
+        var decodeCalls2 = 0;
+        final store2 = ReadingsStore(
+          baseUrl: 'https://hosting.example',
+          prefsProvider: () async => fakePrefs2,
+          onCacheDecode: (_) => decodeCalls2++,
+          client: MockClient((req) async {
+            httpCalls2++;
+            final iso = req.url.pathSegments.last.replaceAll('.json', '');
+            return http.Response.bytes(utf8.encode(jsonEncode({...hostingJson, 'date': iso})), 200);
+          }),
+        );
+        expect(await store2.prefetchForegroundWindow(todayCairo: today), isFalse);
+        expect(store2.memoryCacheLength, 0);
+        expect(store2.unpersistedRawPayloadCount, 1);
+        final res = await store2.fetchReadings('2026-07-17');
+        expect(res, isA<ReadingsLoaded>());
+        expect((res as ReadingsLoaded).fromCache, isTrue);
+        expect(res.persisted, isFalse);
+        expect(httpCalls2, 7);
+        expect(decodeCalls2, 1);
+        expect(store2.isInMemoryCache('2026-07-17'), isTrue);
+      },
+    );
+
+    test('persist-only prefetch rejects malformed non-object HTTP 200 Hosting payloads before persisting', () async {
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        client: MockClient((_) async => http.Response('<html><body>502 Bad Gateway</body></html>', 200)),
+      );
+      final today = DateTime.utc(2026, 7, 15, 10, 0);
+      expect(await store.prefetchForegroundWindow(todayCairo: today, days: 1), isFalse);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.get('${ReadingsStore.prefix}2026-07-15'), isNull);
+      expect(store.memoryCacheLength, 0);
+      expect(store.unpersistedRawPayloadCount, 0);
+    });
   });
 }

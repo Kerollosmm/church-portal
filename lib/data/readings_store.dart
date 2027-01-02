@@ -34,6 +34,20 @@ class ReadingsNetworkError extends ReadingsFetchResult {
   const ReadingsNetworkError();
 }
 
+sealed class _NetworkOutcome {
+  const _NetworkOutcome();
+}
+
+final class _NetworkPublic extends _NetworkOutcome {
+  final ReadingsFetchResult result;
+  const _NetworkPublic(this.result);
+}
+
+final class _NetworkPersistedOnly extends _NetworkOutcome {
+  final bool persisted;
+  const _NetworkPersistedOnly({required this.persisted});
+}
+
 /// Manages fetching, caching, and pruning of Katameros daily readings.
 ///
 /// Stores daily readings JSON under `church_portal_readings_<date>`.
@@ -72,12 +86,45 @@ class ReadingsStore {
   @visibleForTesting
   final void Function(String dateIso)? onCacheDecode;
   final Map<String, DayReadings> _memoryCache = {};
+  final Map<String, String> _unpersistedRawPayloads = {};
   final Set<String> _unpersistedDates = {};
   final ValueNotifier<int> _cacheRevision = ValueNotifier<int>(0);
+  int _revisionBatchDepth = 0;
+  bool _revisionBatchDirty = false;
   Future<bool>? _activeForegroundPrefetch;
 
   /// Increments whenever readings are persisted to or pruned from local storage.
   ValueListenable<int> get cacheRevision => _cacheRevision;
+
+  @visibleForTesting
+  int get memoryCacheLength => _memoryCache.length;
+
+  @visibleForTesting
+  bool isInMemoryCache(String dateIso) => _memoryCache.containsKey(dateIso);
+
+  @visibleForTesting
+  int get unpersistedRawPayloadCount => _unpersistedRawPayloads.length;
+
+  void _markCacheMutated() {
+    if (_revisionBatchDepth > 0) {
+      _revisionBatchDirty = true;
+    } else {
+      _cacheRevision.value++;
+    }
+  }
+
+  Future<T> _runBatchedRevision<T>(Future<T> Function() action) async {
+    _revisionBatchDepth++;
+    try {
+      return await action();
+    } finally {
+      _revisionBatchDepth--;
+      if (_revisionBatchDepth == 0 && _revisionBatchDirty) {
+        _revisionBatchDirty = false;
+        _cacheRevision.value++;
+      }
+    }
+  }
 
   ReadingsStore({
     http.Client? client,
@@ -193,7 +240,9 @@ class ReadingsStore {
     String dateIso, {
     SharedPreferences? prefs,
   }) async {
-    if (_memoryCache.containsKey(dateIso)) return true;
+    if (_memoryCache.containsKey(dateIso) || _unpersistedRawPayloads.containsKey(dateIso)) {
+      return true;
+    }
     final sp = prefs ?? await _getPrefs();
     if (sp == null) return false;
     return _hasPersistedReading(sp, dateIso);
@@ -238,7 +287,8 @@ class ReadingsStore {
       }
       if (ok) {
         _unpersistedDates.remove(dateIso);
-        _cacheRevision.value++;
+        _unpersistedRawPayloads.remove(dateIso);
+        _markCacheMutated();
       } else {
         _unpersistedDates.add(dateIso);
       }
@@ -251,20 +301,47 @@ class ReadingsStore {
     }
   }
 
-  Future<ReadingsLoaded> _storeAndReturn(
+  static bool _looksLikeJsonObject(String raw) {
+    final trimmed = raw.trim();
+    return trimmed.length >= 2 && trimmed.startsWith('{') && trimmed.endsWith('}');
+  }
+
+  Future<_NetworkOutcome> _persistRawOnly(
     SharedPreferences? prefs,
     String dateIso,
-    DayReadings readings,
     String rawPayload, {
     Future<void> Function()? beforePersist,
   }) async {
-    _memoryCache[dateIso] = readings;
     _unpersistedDates.add(dateIso);
     if (beforePersist != null) {
       await beforePersist();
     }
     final persisted = await _persistCache(prefs, dateIso, rawPayload);
-    return ReadingsLoaded(readings, fromCache: false, persisted: persisted);
+    if (!persisted) {
+      _unpersistedRawPayloads[dateIso] = rawPayload;
+    }
+    return _NetworkPersistedOnly(persisted: persisted);
+  }
+
+  Future<_NetworkOutcome> _storeAndReturn(
+    SharedPreferences? prefs,
+    String dateIso,
+    DayReadings readings,
+    String rawPayload, {
+    Future<void> Function()? beforePersist,
+    bool hydrateMemory = true,
+  }) async {
+    if (!hydrateMemory) {
+      return _persistRawOnly(prefs, dateIso, rawPayload, beforePersist: beforePersist);
+    }
+    _memoryCache[dateIso] = readings;
+    _unpersistedRawPayloads.remove(dateIso);
+    _unpersistedDates.add(dateIso);
+    if (beforePersist != null) {
+      await beforePersist();
+    }
+    final persisted = await _persistCache(prefs, dateIso, rawPayload);
+    return _NetworkPublic(ReadingsLoaded(readings, fromCache: false, persisted: persisted));
   }
 
   static bool _shouldFallbackFromHosting(int statusCode) {
@@ -272,32 +349,41 @@ class ReadingsStore {
     return statusCode >= 500 && statusCode <= 599;
   }
 
-  Future<ReadingsFetchResult?> _fetchHostingTier(
+  Future<_NetworkOutcome?> _fetchHostingTier(
     String dateIso,
     SharedPreferences? prefs,
     bool Function() isTimedOut,
     Duration Function() remainingBudget, {
     Future<void> Function()? beforePersist,
+    bool hydrateMemory = true,
   }) async {
     final remaining = remainingBudget();
-    if (remaining <= Duration.zero || isTimedOut()) return const ReadingsNetworkError();
+    if (remaining <= Duration.zero || isTimedOut()) return const _NetworkPublic(ReadingsNetworkError());
     try {
       final url = Uri.parse('$_baseUrl/data/readings/$dateIso.json');
       final res = await _client.get(url, headers: const {'Accept': 'application/json'}).timeout(remaining);
-      if (isTimedOut()) return const ReadingsNetworkError();
+      if (isTimedOut()) return const _NetworkPublic(ReadingsNetworkError());
       if (res.statusCode == 200) {
         final body = utf8.decode(res.bodyBytes);
-        final map = _asJsonMap(jsonDecode(body));
-        if (map != null) {
-          return await _storeAndReturn(
-            prefs,
-            dateIso,
-            DayReadings.fromJson(map),
-            body,
-            beforePersist: beforePersist,
-          );
+        if (!hydrateMemory) {
+          if (_looksLikeJsonObject(body)) {
+            return await _persistRawOnly(prefs, dateIso, body, beforePersist: beforePersist);
+          }
+          _reportFailure(const FormatException('Readings hosting JSON is not a map'), StackTrace.current, 'hosting');
+        } else {
+          final map = _asJsonMap(jsonDecode(body));
+          if (map != null) {
+            return await _storeAndReturn(
+              prefs,
+              dateIso,
+              DayReadings.fromJson(map),
+              body,
+              beforePersist: beforePersist,
+              hydrateMemory: true,
+            );
+          }
+          _reportFailure(const FormatException('Readings hosting JSON is not a map'), StackTrace.current, 'hosting');
         }
-        _reportFailure(const FormatException('Readings hosting JSON is not a map'), StackTrace.current, 'hosting');
       } else if (res.statusCode == 404 || res.statusCode == 410) {
         return null; // Expected fallback to Firestore / Katameros.
       } else {
@@ -310,21 +396,22 @@ class ReadingsStore {
       _reportFailure(e, st, 'hosting');
       // Offline, timeout, client exception, or corrupt JSON -> do NOT stall on fallback tiers.
     }
-    return const ReadingsNetworkError();
+    return const _NetworkPublic(ReadingsNetworkError());
   }
 
-  Future<ReadingsFetchResult?> _fetchFirestoreTier(
+  Future<_NetworkOutcome?> _fetchFirestoreTier(
     String dateIso,
     SharedPreferences? prefs,
     bool Function() isTimedOut,
     Duration Function() remainingBudget, {
     Future<void> Function()? beforePersist,
+    bool hydrateMemory = true,
   }) async {
     final remaining = remainingBudget();
-    if (remaining <= Duration.zero || isTimedOut()) return const ReadingsNetworkError();
+    if (remaining <= Duration.zero || isTimedOut()) return const _NetworkPublic(ReadingsNetworkError());
     try {
       final doc = await _readFirestoreDoc(dateIso, remaining);
-      if (isTimedOut()) return const ReadingsNetworkError();
+      if (isTimedOut()) return const _NetworkPublic(ReadingsNetworkError());
       if (doc == null) return null;
       final readings = DayReadings.fromJson(doc);
       if (readings.sections.isEmpty) return null;
@@ -334,6 +421,7 @@ class ReadingsStore {
         readings,
         jsonEncode(readings.toJson()),
         beforePersist: beforePersist,
+        hydrateMemory: hydrateMemory,
       );
     } catch (e, st) {
       _reportFailure(e, st, 'firestore');
@@ -341,36 +429,38 @@ class ReadingsStore {
     }
   }
 
-  Future<ReadingsFetchResult> _fetchKatamerosTier(
+  Future<_NetworkOutcome> _fetchKatamerosTier(
     String dateIso,
     SharedPreferences? prefs,
     bool Function() isTimedOut,
     Duration Function() remainingBudget, {
     Future<void> Function()? beforePersist,
+    bool hydrateMemory = true,
   }) async {
     final remaining = remainingBudget();
-    if (remaining <= Duration.zero || isTimedOut()) return const ReadingsNetworkError();
+    if (remaining <= Duration.zero || isTimedOut()) return const _NetworkPublic(ReadingsNetworkError());
     try {
       final apiDate = formatKatamerosApiDate(dateIso);
       final url = Uri.parse('$_katamerosApiBase/$apiDate?languageId=3');
       final res = await _client.get(url, headers: const {'Accept': 'application/json'}).timeout(remaining);
-      if (isTimedOut()) return const ReadingsNetworkError();
+      if (isTimedOut()) return const _NetworkPublic(ReadingsNetworkError());
       if (res.statusCode == 200) {
         final map = _asJsonMap(jsonDecode(utf8.decode(res.bodyBytes)));
         if (map != null) {
           final readings = DayReadings.fromKatamerosApi(map, dateIso);
-          if (readings.sections.isEmpty) return const ReadingsNotAvailable();
+          if (readings.sections.isEmpty) return const _NetworkPublic(ReadingsNotAvailable());
           return await _storeAndReturn(
             prefs,
             dateIso,
             readings,
             jsonEncode(readings.toJson()),
             beforePersist: beforePersist,
+            hydrateMemory: hydrateMemory,
           );
         }
         _reportFailure(const FormatException('Readings katameros JSON is not a map'), StackTrace.current, 'katameros');
       } else if (res.statusCode == 400 || res.statusCode == 404 || res.statusCode == 410) {
-        return const ReadingsNotAvailable();
+        return const _NetworkPublic(ReadingsNotAvailable());
       } else {
         _reportFailure(StateError('Readings katameros HTTP ${res.statusCode}'), StackTrace.current, 'katameros');
       }
@@ -380,13 +470,14 @@ class ReadingsStore {
       _reportFailure(e, st, 'katameros');
       // Network error / timeout / non-JSON on Katameros fallback
     }
-    return const ReadingsNetworkError();
+    return const _NetworkPublic(ReadingsNetworkError());
   }
 
-  Future<ReadingsFetchResult> _fetchFromNetwork(
+  Future<_NetworkOutcome> _fetchFromNetwork(
     String dateIso,
     SharedPreferences? prefs, {
     Future<void> Function()? beforePersist,
+    bool hydrateMemory = true,
   }) async {
     try {
       final stopwatch = (stopwatchFactory?.call() ?? Stopwatch())..start();
@@ -404,25 +495,27 @@ class ReadingsStore {
         isTimedOut,
         remainingBudget,
         beforePersist: beforePersist,
+        hydrateMemory: hydrateMemory,
       ).timeout(
         fetchTimeout,
         onTimeout: () {
           timedOut = true;
-          return const ReadingsNetworkError();
+          return const _NetworkPublic(ReadingsNetworkError());
         },
       );
     } catch (e, st) {
       _reportFailure(e, st, 'network');
-      return const ReadingsNetworkError();
+      return const _NetworkPublic(ReadingsNetworkError());
     }
   }
 
-  Future<ReadingsFetchResult> _runNetworkTiers(
+  Future<_NetworkOutcome> _runNetworkTiers(
     String dateIso,
     SharedPreferences? prefs,
     bool Function() isTimedOut,
     Duration Function() remainingBudget, {
     Future<void> Function()? beforePersist,
+    bool hydrateMemory = true,
   }) async {
     final hostingResult = await _fetchHostingTier(
       dateIso,
@@ -430,24 +523,27 @@ class ReadingsStore {
       isTimedOut,
       remainingBudget,
       beforePersist: beforePersist,
+      hydrateMemory: hydrateMemory,
     );
     if (hostingResult != null) return hostingResult;
-    if (isTimedOut() || remainingBudget() <= Duration.zero) return const ReadingsNetworkError();
+    if (isTimedOut() || remainingBudget() <= Duration.zero) return const _NetworkPublic(ReadingsNetworkError());
     final firestoreResult = await _fetchFirestoreTier(
       dateIso,
       prefs,
       isTimedOut,
       remainingBudget,
       beforePersist: beforePersist,
+      hydrateMemory: hydrateMemory,
     );
     if (firestoreResult != null) return firestoreResult;
-    if (isTimedOut() || remainingBudget() <= Duration.zero) return const ReadingsNetworkError();
+    if (isTimedOut() || remainingBudget() <= Duration.zero) return const _NetworkPublic(ReadingsNetworkError());
     return _fetchKatamerosTier(
       dateIso,
       prefs,
       isTimedOut,
       remainingBudget,
       beforePersist: beforePersist,
+      hydrateMemory: hydrateMemory,
     );
   }
 
@@ -471,6 +567,15 @@ class ReadingsStore {
       );
     }
 
+    if (!forceFetch && _unpersistedRawPayloads.containsKey(dateIso)) {
+      final rawUnpersisted = _unpersistedRawPayloads.remove(dateIso);
+      final decoded = _tryDecodeCached(dateIso, rawUnpersisted);
+      if (decoded != null) {
+        _memoryCache[dateIso] = decoded;
+        return ReadingsLoaded(decoded, fromCache: true, persisted: false);
+      }
+    }
+
     final prefs = await _getPrefs();
     final rawCached = prefs?.get('$prefix$dateIso');
     final cached = _tryDecodeCached(dateIso, rawCached is String ? rawCached : null);
@@ -488,7 +593,9 @@ class ReadingsStore {
       return const ReadingsNetworkError();
     }
 
-    final networkResult = await _fetchFromNetwork(dateIso, prefs);
+    final networkOutcome = await _fetchFromNetwork(dateIso, prefs, hydrateMemory: true);
+    final networkResult =
+        networkOutcome is _NetworkPublic ? networkOutcome.result : const ReadingsNetworkError();
     if (networkResult is ReadingsLoaded) return networkResult;
 
     if (cached != null) {
@@ -501,6 +608,7 @@ class ReadingsStore {
 
   /// Prunes cached days older than [yesterdayIso] (YYYY-MM-DD).
   Future<int> pruneOldReadings(String yesterdayIso) async {
+    _unpersistedRawPayloads.removeWhere((date, _) => date.compareTo(yesterdayIso) < 0);
     final prefs = await _getPrefs();
     if (prefs == null) return 0;
     var removed = 0;
@@ -510,12 +618,13 @@ class ReadingsStore {
       if (date.compareTo(yesterdayIso) < 0) {
         await prefs.remove(key);
         _memoryCache.remove(date);
+        _unpersistedRawPayloads.remove(date);
         _unpersistedDates.remove(date);
         removed++;
       }
     }
     if (removed > 0) {
-      _cacheRevision.value++;
+      _markCacheMutated();
     }
     return removed;
   }
@@ -548,6 +657,12 @@ class ReadingsStore {
     Future<void> Function()? beforePersist,
   }) async {
     if (verifyPersisted && prefs != null) {
+      final rawUnpersisted = _unpersistedRawPayloads[dateIso];
+      if (rawUnpersisted != null) {
+        if (beforePersist != null) await beforePersist();
+        final persisted = await _persistCache(prefs, dateIso, rawUnpersisted);
+        return (ok: persisted, networkError: false);
+      }
       final mem = _memoryCache[dateIso];
       if (mem != null) {
         if (beforePersist != null) await beforePersist();
@@ -555,12 +670,27 @@ class ReadingsStore {
         return (ok: persisted, networkError: false);
       }
       if (_currentlyOffline) return (ok: false, networkError: true);
-      final res = await _fetchFromNetwork(dateIso, prefs, beforePersist: beforePersist);
-      if (res is ReadingsNetworkError) return (ok: false, networkError: true);
-      return (ok: res is ReadingsLoaded && res.persisted, networkError: false);
+      final outcome = await _fetchFromNetwork(
+        dateIso,
+        prefs,
+        beforePersist: beforePersist,
+        hydrateMemory: false,
+      );
+      return switch (outcome) {
+        _NetworkPersistedOnly(:final persisted) => (ok: persisted, networkError: false),
+        _NetworkPublic(result: ReadingsNetworkError()) => (ok: false, networkError: true),
+        _NetworkPublic(result: ReadingsLoaded(:final persisted)) => (ok: persisted, networkError: false),
+        _NetworkPublic() => (ok: false, networkError: false),
+      };
     }
-    final res = await fetchReadings(dateIso);
-    final isNetErr = res is ReadingsNetworkError;
+    if (_currentlyOffline) return (ok: false, networkError: true);
+    final outcome = await _fetchFromNetwork(
+      dateIso,
+      prefs,
+      beforePersist: beforePersist,
+      hydrateMemory: false,
+    );
+    final isNetErr = outcome is _NetworkPublic && outcome.result is ReadingsNetworkError;
     return (ok: !isNetErr, networkError: isNetErr);
   }
 
@@ -626,15 +756,17 @@ class ReadingsStore {
     final today = CairoTime.startOfDay(base);
     final prefs = await _getPrefs();
     if (prefs == null) return;
-    final missingDates = await _collectMissingPrefetchDates(
-      today,
-      days: days,
-      startOffset: startOffset,
-      prefs: prefs,
-    );
-    await _prefetchDatesInPool(missingDates, maxConcurrency);
-    final yesterday = CairoTime.at(today.year, today.month, today.day - 1);
-    await pruneOldReadings(isoDate(yesterday));
+    await _runBatchedRevision(() async {
+      final missingDates = await _collectMissingPrefetchDates(
+        today,
+        days: days,
+        startOffset: startOffset,
+        prefs: prefs,
+      );
+      await _prefetchDatesInPool(missingDates, maxConcurrency, prefs: prefs);
+      final yesterday = CairoTime.at(today.year, today.month, today.day - 1);
+      await pruneOldReadings(isoDate(yesterday));
+    });
   }
 
   /// Runs a bounded foreground prefetch of [days] Cairo days (default 7:
@@ -673,42 +805,44 @@ class ReadingsStore {
     if (prefs == null) return false;
     if (prefs.getString(lastForegroundPrefetchKey) == todayIso) return false;
 
-    final missingDates = await _collectMissingPrefetchDates(
-      today,
-      days: days,
-      startOffset: 0,
-      prefs: prefs,
-      requirePersisted: true,
-    );
-    Future<void>? pruneFuture;
-    Future<void> ensurePrunedBeforePersist() =>
-        pruneFuture ??= pruneOldReadings(yesterdayIso).then((_) {});
-
-    if (missingDates.isNotEmpty) {
-      if (_currentlyOffline) return false;
-      final yieldFn = yieldBetweenDays ??
-          (kIsWeb ? () => Future<void>.delayed(const Duration(milliseconds: 50)) : null);
-      final ok = await _prefetchDatesInPool(
-        missingDates,
-        yieldFn != null ? 1 : defaultPrefetchConcurrency,
-        abortOnNetworkError: true,
-        verifyPersisted: true,
+    return _runBatchedRevision(() async {
+      final missingDates = await _collectMissingPrefetchDates(
+        today,
+        days: days,
+        startOffset: 0,
         prefs: prefs,
-        beforePersist: ensurePrunedBeforePersist,
-        yieldBetweenItems: yieldFn,
+        requirePersisted: true,
       );
-      if (!ok || _currentlyOffline) return false;
-    } else {
-      await ensurePrunedBeforePersist();
-    }
+      Future<void>? pruneFuture;
+      Future<void> ensurePrunedBeforePersist() =>
+          pruneFuture ??= pruneOldReadings(yesterdayIso).then((_) {});
 
-    if (!_allWindowDaysPersisted(prefs, today, days)) return false;
+      if (missingDates.isNotEmpty) {
+        if (_currentlyOffline) return false;
+        final yieldFn = yieldBetweenDays ??
+            (kIsWeb ? () => Future<void>.delayed(const Duration(milliseconds: 50)) : null);
+        final ok = await _prefetchDatesInPool(
+          missingDates,
+          yieldFn != null ? 1 : defaultPrefetchConcurrency,
+          abortOnNetworkError: true,
+          verifyPersisted: true,
+          prefs: prefs,
+          beforePersist: ensurePrunedBeforePersist,
+          yieldBetweenItems: yieldFn,
+        );
+        if (!ok || _currentlyOffline) return false;
+      } else {
+        await ensurePrunedBeforePersist();
+      }
 
-    try {
-      await prefs.setString(lastForegroundPrefetchKey, todayIso);
-    } catch (_) {
-      // Best-effort throttle stamp; never fail after verified persistence.
-    }
-    return true;
+      if (!_allWindowDaysPersisted(prefs, today, days)) return false;
+
+      try {
+        await prefs.setString(lastForegroundPrefetchKey, todayIso);
+      } catch (_) {
+        // Best-effort throttle stamp; never fail after verified persistence.
+      }
+      return true;
+    });
   }
 }

@@ -566,6 +566,91 @@ void main() {
       expect(res.dayOf(DateTime.utc(2026, 11, 12))?.en, ['Commemoration fresh-concurrent']);
     });
 
+    test(
+      'SynaxariumSource avoids duplicate today.json parses on uncontended prune/merge paths, reuses static cache, and coalesces in-flight loads',
+      () async {
+        SynaxariumSource.resetCacheForTest();
+        addTearDown(SynaxariumSource.resetCacheForTest);
+        var parseCalls = 0;
+        SynaxariumSource.onParseForTest = () => parseCalls++;
+        DateTime cairoToday() => DateTime.utc(2026, 11, 10, 10, 0);
+
+        // 1. Uncontended prune path: parses once and subsequent load reuses static parsed cache (0 extra parses).
+        SharedPreferences.setMockInitialValues({
+          SynaxariumSource.storeKey: _synaxariumJson({
+            '2026-11-05': 'expired',
+            '2026-11-10': 'today',
+          }),
+        });
+        final pruneSrc = SynaxariumSource(
+          isOffline: () => true,
+          now: cairoToday,
+          client: MockClient((_) async => throw StateError('no HTTP expected')),
+          prefs: SharedPreferences.getInstance,
+        );
+        final pruned = await pruneSrc.load(DateTime.utc(2026, 11, 10));
+        expect(pruned.days.keys.toSet(), {'2026-11-10'});
+        expect(parseCalls, 1);
+
+        final repeated = await SynaxariumSource(
+          isOffline: () => true,
+          now: cairoToday,
+          client: MockClient((_) async => throw StateError('no HTTP expected')),
+          prefs: SharedPreferences.getInstance,
+        ).load(DateTime.utc(2026, 11, 10));
+        expect(repeated.days.keys.toSet(), {'2026-11-10'});
+        expect(parseCalls, 1);
+
+        // 2. Uncontended Hosting + Firestore merge path: parses only the Hosting response once (0 storage re-parses).
+        SynaxariumSource.resetCacheForTest();
+        parseCalls = 0;
+        SynaxariumSource.onParseForTest = () => parseCalls++;
+        SharedPreferences.setMockInitialValues({});
+        final mergeSrc = SynaxariumSource(
+          isOffline: () => false,
+          now: cairoToday,
+          client: MockClient((_) async => http.Response.bytes(
+                utf8.encode(_synaxariumJson({'2026-11-09': 'yesterday'})),
+                200,
+              )),
+          prefs: SharedPreferences.getInstance,
+          firestoreReader: (dateIso) async => {
+            'date': dateIso,
+            'synaxariumAr': ['تذكار $dateIso'],
+            'synaxariumEn': ['Commemoration $dateIso'],
+          },
+        );
+        final merged = await mergeSrc.load(DateTime.utc(2026, 11, 10));
+        expect(merged.days.keys.toSet(), {'2026-11-09', '2026-11-10'});
+        expect(parseCalls, 1);
+
+        // 3. In-flight coalescing on the same SynaxariumSource instance shares a single HTTP request.
+        SynaxariumSource.resetCacheForTest();
+        SharedPreferences.setMockInitialValues({});
+        final gate = Completer<http.Response>();
+        var httpGets = 0;
+        final coalescedSrc = SynaxariumSource(
+          isOffline: () => false,
+          now: cairoToday,
+          client: MockClient((_) {
+            httpGets++;
+            return gate.future;
+          }),
+          prefs: SharedPreferences.getInstance,
+        );
+        final f1 = coalescedSrc.load(DateTime.utc(2026, 11, 10));
+        final f2 = coalescedSrc.load(DateTime.utc(2026, 11, 10));
+        gate.complete(http.Response.bytes(
+          utf8.encode(_synaxariumJson({'2026-11-10': 'coalesced'})),
+          200,
+        ));
+        final results = await Future.wait([f1, f2]);
+        expect(httpGets, 1);
+        expect(results[0].dayOf(DateTime.utc(2026, 11, 10))?.en, ['Commemoration coalesced']);
+        expect(results[1].dayOf(DateTime.utc(2026, 11, 10))?.en, ['Commemoration coalesced']);
+      },
+    );
+
     test('synaxarium_fetch_web reports deferred chunk failures and triggers stale chunk reload (#17)', () async {
       final captured = <(Object, Map<String, String>)>[];
       ErrorReporting.debugSink = (err, _, tags) => captured.add((err, tags));

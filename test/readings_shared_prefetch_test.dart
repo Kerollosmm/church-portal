@@ -747,6 +747,49 @@ void _registerSynaxariumOfflineAndPrefetchTests() {
         '2026-12-16',
       ]);
     });
+
+    test('readingsIdlePrefetchProvider skips Synaxarium load when synaxariumProvider already covers today', () async {
+      SynaxariumSource.resetCacheForTest();
+      addTearDown(SynaxariumSource.resetCacheForTest);
+      ContentReady.signal();
+
+      var parseCalls = 0;
+      SynaxariumSource.onParseForTest = () => parseCalls++;
+
+      var synaxGets = 0;
+      final store = _makeStore(
+        client: MockClient((req) async {
+          final date = req.url.pathSegments.last.replaceAll('.json', '');
+          return http.Response.bytes(utf8.encode(jsonEncode(_sampleReadingJson(date))), 200);
+        }),
+      );
+      final container = _makeSynaxariumContainer(
+        env: _FakeConnectivityEnv(true),
+        store: store,
+        idleGate: () async {},
+      );
+
+      await http.runWithClient(
+        () async {
+          final synax = await container.read(synaxariumProvider.future);
+          expect(synax.dayOf(DateTime(2026, 12, 10))?.ar, ['تذكار القديس مكسيموس']);
+          expect(synaxGets, 1);
+          expect(parseCalls, 1);
+
+          final ok = await container.read(readingsIdlePrefetchProvider.future);
+          expect(ok, isTrue);
+          expect(synaxGets, 1);
+          expect(parseCalls, 1);
+        },
+        () => MockClient((_) async {
+          synaxGets++;
+          return http.Response.bytes(
+            utf8.encode(jsonEncode(_sampleSynaxariumJson('2026-12-10'))),
+            200,
+          );
+        }),
+      );
+    });
   });
 }
 

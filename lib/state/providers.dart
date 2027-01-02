@@ -895,22 +895,27 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
   final prefetched =
       await ref.read(readings_providers.readingsStoreProvider).prefetchForegroundWindow(todayCairo: today);
   if (!ref.mounted) return prefetched;
-  try {
-    final warmed = await loadSynaxariumData(
-      date: today,
-      allowFirestoreFallback: true,
-      isOffline: () {
-        final currentlyOnline = ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
-        return !currentlyOnline;
-      },
-      now: () => today,
-      isMounted: () => ref.mounted,
-    );
-    if (warmed.dayOf(today) != null) {
-      _refreshSynaxariumIfEmpty(ref, today);
+  final synaxariumAlreadyLoaded = ref.exists(synaxariumProvider) &&
+      !ref.read(synaxariumProvider).isLoading &&
+      ref.read(synaxariumProvider).value?.dayOf(today) != null;
+  if (!synaxariumAlreadyLoaded) {
+    try {
+      final warmed = await loadSynaxariumData(
+        date: today,
+        allowFirestoreFallback: true,
+        isOffline: () {
+          final currentlyOnline = ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
+          return !currentlyOnline;
+        },
+        now: () => today,
+        isMounted: () => ref.mounted,
+      );
+      if (warmed.dayOf(today) != null) {
+        _refreshSynaxariumIfEmpty(ref, today);
+      }
+    } catch (_) {
+      // Best-effort: never fail Katameros prefetch if Synaxarium warming fails.
     }
-  } catch (_) {
-    // Best-effort: never fail Katameros prefetch if Synaxarium warming fails.
   }
   return prefetched;
 });
