@@ -251,6 +251,7 @@ Future<void> _testModeToggle(WidgetTester tester) async {
 
   await tester.tap(find.byKey(const Key('scheduleModeSeasons')));
   await tester.pumpAndSettle();
+  await tester.scrollUntilVisible(find.text('بصخة الأطفال'), 300, scrollable: find.byType(Scrollable).first);
   expect(find.text('بصخة الأطفال'), findsWidgets);
   expect(find.text('الجدول الأسبوعي'), findsWidgets);
   expect(find.text('المواسم الكنسية'), findsOneWidget);

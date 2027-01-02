@@ -143,7 +143,7 @@ Future<void> _settleFrames(WidgetTester tester) async {
 }
 
 ChoiceChip _chipByLabel(WidgetTester tester, String label) =>
-    tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label));
+    tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label, skipOffstage: false));
 
 Future<void> _testDayDeepLinkOverridesReplacingSeason(WidgetTester tester) async {
   await _pumpRouterApp(
@@ -209,6 +209,7 @@ Future<void> _testRouteQueryUpdatesMountedPage(WidgetTester tester) async {
   router.go('/mass-schedule?day=other&lang=en');
   await _settleFrames(tester);
   expect(_chipByLabel(tester, 'Other days').selected, isTrue);
+  await tester.scrollUntilVisible(find.text('Monday Mass'), 300, scrollable: find.byType(Scrollable).first);
   expect(find.text('Monday Mass'), findsOneWidget);
 
   // Returning to seasonal view resets the audience filter cleanly.
@@ -240,7 +241,10 @@ Future<void> _testSearchToSchedulePreservesEnglish(WidgetTester tester) async {
   final seasonalUri = router.routeInformationProvider.value.uri;
   expect(seasonalUri.path, '/mass-schedule');
   expect(seasonalUri.queryParameters, const {'season': '1', 'highlight': 'lent-youth', 'lang': 'en'});
-  expect(tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle'))).selected, const {true});
+  expect(
+    tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle'), skipOffstage: false)).selected,
+    const {true},
+  );
 }
 
 class _TestLocale extends LocaleNotifier {

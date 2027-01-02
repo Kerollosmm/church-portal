@@ -281,6 +281,8 @@ class LiturgyCard extends ConsumerStatefulWidget {
 }
 
 class _LiturgyCardState extends ConsumerState<LiturgyCard> {
+  static final RegExp _timeTokenRe = RegExp(r'\d{1,2}:\d{2}');
+
   Liturgy? _cachedLiturgy;
   bool? _cachedNotHeldToday;
   bool Function(DateTime)? _cachedHeldOn;
@@ -348,7 +350,7 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
     }));
     final title = context.pick(l.nameAr, l.nameEn);
     final timeText = _liturgyTimeText(context, l.start, l.end)
-        .replaceAllMapped(RegExp(r'\d{1,2}:\d{2}'), (m) => formatWesternBidi(m[0]!));
+        .replaceAllMapped(_timeTokenRe, (m) => formatWesternBidi(m[0]!));
     final next = nextState.occ;
     final isWeekly = l.date == null;
     final hasCalendar = next != null && l.startMinutes != null && (l.date != null || (l.weekday != null && l.weekday! >= 1 && l.weekday! <= 7));
