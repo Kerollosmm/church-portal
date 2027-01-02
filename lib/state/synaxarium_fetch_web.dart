@@ -28,9 +28,10 @@ Future<SynaxariumData> loadSynaxariumData({
   );
   if (!loaded) return SynaxariumData.empty;
   if (isMounted != null && !isMounted()) return SynaxariumData.empty;
-  return synaxarium_source.SynaxariumSource(
+  return synaxarium_source.SynaxariumSource.loadShared(
+    date: date,
     allowFirestoreFallback: allowFirestoreFallback,
     isOffline: isOffline,
     now: now,
-  ).load(date);
+  );
 }

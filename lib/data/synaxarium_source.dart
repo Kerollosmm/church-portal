@@ -91,6 +91,49 @@ class SynaxariumSource {
   }
 
   static Future<void> _writeQueue = Future<void>.value();
+  static int _storageRevision = 0;
+  static String? _cachedRaw;
+  static SynaxariumData? _cachedParsed;
+
+  /// Optional test hook invoked whenever [parse] decodes raw JSON.
+  @visibleForTesting
+  static void Function()? onParseForTest;
+
+  /// Resets the static in-memory parsed cache and revision counter between tests.
+  @visibleForTesting
+  static void resetCacheForTest() {
+    _storageRevision = 0;
+    _cachedRaw = null;
+    _cachedParsed = null;
+    onParseForTest = null;
+  }
+
+  /// Shared entry point used by `synaxarium_fetch_web.dart` and
+  /// `synaxarium_fetch_stub.dart`, reusing the static parsed cache and storage
+  /// revision tracker across callers while preserving each caller's lifecycle.
+  static Future<SynaxariumData> loadShared({
+    required DateTime date,
+    required bool allowFirestoreFallback,
+    required bool Function() isOffline,
+    required DateTime Function() now,
+  }) =>
+      SynaxariumSource(
+        allowFirestoreFallback: allowFirestoreFallback,
+        isOffline: isOffline,
+        now: now,
+      ).load(date);
+
+  final Map<String, Future<SynaxariumData>> _inFlightLoads = {};
+
+  static SynaxariumData _parseCached(String raw) {
+    if (_cachedRaw == raw && _cachedParsed != null) {
+      return _cachedParsed!;
+    }
+    final parsed = parse(raw);
+    _cachedRaw = raw;
+    _cachedParsed = parsed;
+    return parsed;
+  }
 
   static Future<T> _serializedWrite<T>(Future<T> Function() action) {
     final completer = Completer<T>();
@@ -104,19 +147,36 @@ class SynaxariumSource {
     return completer.future;
   }
 
-  Future<void> _saveRaw(SharedPreferences? prefs, String raw) async {
+  Future<void> _saveRaw(SharedPreferences? prefs, String raw, {SynaxariumData? parsed}) async {
     try {
-      await prefs?.setString(storeKey, raw);
+      if (prefs == null) return;
+      await prefs.setString(storeKey, raw);
+      _storageRevision++;
+      if (parsed != null) {
+        _cachedRaw = raw;
+        _cachedParsed = parsed;
+      } else if (_cachedRaw != raw) {
+        _cachedRaw = null;
+        _cachedParsed = null;
+      }
     } catch (_) {}
   }
 
-  SynaxariumData _readCurrent(SharedPreferences? prefs) {
-    if (prefs == null) return SynaxariumData.empty;
+  SynaxariumData _readCurrentOrReuse(
+    SharedPreferences? prefs,
+    SynaxariumData baseData,
+    String? baseRaw,
+    int baseRevision,
+  ) {
+    if (prefs == null) return baseData;
     try {
-      final raw = prefs.getString(storeKey);
-      return raw == null ? SynaxariumData.empty : parse(raw);
+      final currentRaw = prefs.getString(storeKey);
+      if (_storageRevision == baseRevision && currentRaw == baseRaw) {
+        return baseData;
+      }
+      return currentRaw == null ? SynaxariumData.empty : _parseCached(currentRaw);
     } catch (_) {
-      return SynaxariumData.empty;
+      return baseData;
     }
   }
 
@@ -125,14 +185,20 @@ class SynaxariumSource {
     ErrorReporting.capture(error, stack, section: 'content:synaxarium', source: source);
   }
 
-  Future<({SharedPreferences? prefs, SynaxariumData data})> _readCached() async {
+  Future<({SharedPreferences? prefs, SynaxariumData data, String? raw, int revision})> _readCached() async {
     try {
       final prefs = await _prefs();
+      final revision = _storageRevision;
       final raw = prefs.getString(storeKey);
-      return (prefs: prefs, data: raw == null ? SynaxariumData.empty : parse(raw));
+      return (
+        prefs: prefs,
+        data: raw == null ? SynaxariumData.empty : _parseCached(raw),
+        raw: raw,
+        revision: revision,
+      );
     } catch (e) {
       debugPrint('today.json cache unavailable: $e');
-      return (prefs: null, data: SynaxariumData.empty);
+      return (prefs: null, data: SynaxariumData.empty, raw: null, revision: _storageRevision);
     }
   }
 
@@ -173,14 +239,17 @@ class SynaxariumSource {
     }
   }
 
-  Future<SynaxariumData> _mergeHosting(
+  Future<({SynaxariumData data, String? raw, int revision})> _mergeHosting(
     SharedPreferences? prefs,
+    SynaxariumData baseCached,
+    String? baseRaw,
+    int baseRevision,
     ({SynaxariumData data, String body}) hosting,
     DateTime anchorDate,
     String requestedIso,
   ) =>
       _serializedWrite(() async {
-        final current = _readCurrent(prefs);
+        final current = _readCurrentOrReuse(prefs, baseCached, baseRaw, baseRevision);
         final unprunedDays = {...current.days, ...hosting.data.days};
         final mergedDays = pruneDays(unprunedDays, anchorDate);
         final fetchedAt = hosting.data.fetchedAt ?? current.fetchedAt;
@@ -189,29 +258,47 @@ class SynaxariumSource {
           fetchedAt: fetchedAt,
         );
         final payload = _hasSameDayKeys(mergedDays, hosting.data.days) ? hosting.body : jsonEncode(stored.toMap());
-        await _saveRaw(prefs, payload);
+        await _saveRaw(prefs, payload, parsed: stored);
+        final postRevision = _storageRevision;
         final requestedDay = unprunedDays[requestedIso];
         if (requestedDay != null && !mergedDays.containsKey(requestedIso)) {
-          return SynaxariumData(days: {...mergedDays, requestedIso: requestedDay}, fetchedAt: fetchedAt);
+          return (
+            data: SynaxariumData(days: {...mergedDays, requestedIso: requestedDay}, fetchedAt: fetchedAt),
+            raw: payload,
+            revision: postRevision,
+          );
         }
-        return stored;
+        return (data: stored, raw: payload, revision: postRevision);
       });
 
   /// The commemoration data covering [date] when possible.
-  Future<SynaxariumData> load(DateTime date) async {
-    final anchor = _pruningAnchor();
+  Future<SynaxariumData> load(DateTime date) {
     final dateIso = isoDate(date);
-    final (:prefs, data: cached) = await _readCached();
+    final key = '$dateIso|$allowFirestoreFallback|$_currentlyOffline';
+    final existing = _inFlightLoads[key];
+    if (existing != null) return existing;
+    final future = _loadUncoalesced(date, dateIso);
+    _inFlightLoads[key] = future;
+    return future.whenComplete(() {
+      if (identical(_inFlightLoads[key], future)) {
+        _inFlightLoads.remove(key);
+      }
+    });
+  }
+
+  Future<SynaxariumData> _loadUncoalesced(DateTime date, String dateIso) async {
+    final anchor = _pruningAnchor();
+    final (:prefs, data: cached, raw: readRaw, revision: readRevision) = await _readCached();
     final cachedDay = cached.dayOf(date);
     if (cachedDay != null) {
       if (pruneDays(cached.days, anchor).length == cached.days.length) return cached;
       return _serializedWrite(() async {
-        final current = _readCurrent(prefs);
+        final current = _readCurrentOrReuse(prefs, cached, readRaw, readRevision);
         final prunedDays = pruneDays(current.days, anchor);
         final fetchedAt = current.fetchedAt ?? cached.fetchedAt;
         final pruned = SynaxariumData(days: prunedDays, fetchedAt: fetchedAt);
         if (prunedDays.length != current.days.length) {
-          await _saveRaw(prefs, jsonEncode(pruned.toMap()));
+          await _saveRaw(prefs, jsonEncode(pruned.toMap()), parsed: pruned);
         }
         if (prunedDays.containsKey(dateIso)) return pruned;
         return SynaxariumData(days: {...prunedDays, dateIso: cachedDay}, fetchedAt: fetchedAt);
@@ -221,8 +308,21 @@ class SynaxariumSource {
 
     final hosting = await _fetchHosting();
     var base = cached;
+    var baseRaw = readRaw;
+    var baseRevision = readRevision;
     if (hosting.data != null) {
-      base = await _mergeHosting(prefs, (data: hosting.data!, body: hosting.body!), anchor, dateIso);
+      final merged = await _mergeHosting(
+        prefs,
+        cached,
+        readRaw,
+        readRevision,
+        (data: hosting.data!, body: hosting.body!),
+        anchor,
+        dateIso,
+      );
+      base = merged.data;
+      baseRaw = merged.raw;
+      baseRevision = merged.revision;
       if (base.dayOf(date) != null) return base;
     }
 
@@ -232,11 +332,11 @@ class SynaxariumSource {
     if (fsDay == null) return base;
 
     return _serializedWrite(() async {
-      final current = _readCurrent(prefs);
+      final current = _readCurrentOrReuse(prefs, base, baseRaw, baseRevision);
       final fetchedAt = current.fetchedAt ?? base.fetchedAt ?? DateTime.now().toUtc();
       final storedDays = pruneDays({...base.days, dateIso: fsDay, ...current.days}, anchor);
       final stored = SynaxariumData(days: storedDays, fetchedAt: fetchedAt);
-      await _saveRaw(prefs, jsonEncode(stored.toMap()));
+      await _saveRaw(prefs, jsonEncode(stored.toMap()), parsed: stored);
       if (storedDays.containsKey(dateIso)) return stored;
       return SynaxariumData(days: {...storedDays, dateIso: fsDay}, fetchedAt: fetchedAt);
     });
@@ -244,6 +344,7 @@ class SynaxariumSource {
 
   /// Tolerant parse (malformed = empty).
   static SynaxariumData parse(String raw) {
+    onParseForTest?.call();
     try {
       final v = jsonDecode(raw);
       return v is Map<String, dynamic> ? SynaxariumData.fromMap(v) : SynaxariumData.empty;

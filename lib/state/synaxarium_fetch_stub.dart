@@ -13,9 +13,10 @@ Future<SynaxariumData> loadSynaxariumData({
   if (isMounted != null && !isMounted()) {
     return Future<SynaxariumData>.value(SynaxariumData.empty);
   }
-  return SynaxariumSource(
+  return SynaxariumSource.loadShared(
+    date: date,
     allowFirestoreFallback: allowFirestoreFallback,
     isOffline: isOffline,
     now: now,
-  ).load(date);
+  );
 }
