@@ -161,15 +161,23 @@ List<Widget> _buildAlertRows(
 
 Widget _pairedAlertRow((Alert, String?) first, (Alert, String?) second, {required bool compact}) => Padding(
       padding: const EdgeInsets.only(bottom: Space.m),
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(child: _AlertCard(alert: first.$1, resolvedLink: first.$2, compact: compact)),
-            const SizedBox(width: 16),
-            Expanded(child: _AlertCard(alert: second.$1, resolvedLink: second.$2, compact: compact)),
-          ],
-        ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 112),
+              child: _AlertCard(alert: first.$1, resolvedLink: first.$2, compact: compact),
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 112),
+              child: _AlertCard(alert: second.$1, resolvedLink: second.$2, compact: compact),
+            ),
+          ),
+        ],
       ),
     );
 
@@ -254,27 +262,34 @@ class _AlertCard extends StatelessWidget {
         border: Border.all(color: poster.goldBorder),
         boxShadow: pal.panelShadow,
       ),
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Inner accent stripe clipped cleanly to the rounded container
-            // corners instead of BorderDirectional+borderRadius (P1.2).
-            Container(width: 5, color: pal.alert),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      child: Stack(
+        alignment: AlignmentDirectional.centerStart,
+        children: [
+          // Inner accent stripe clipped cleanly to the rounded container
+          // corners instead of BorderDirectional+borderRadius (P1.2).
+          PositionedDirectional(
+            top: 0,
+            bottom: 0,
+            start: 0,
+            width: 5,
+            child: ColoredBox(color: pal.alert),
+          ),
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 5),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
                 // Card / banner style: the picture across the top (ADR-023).
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxHeight: 220),
                   child: CardCover(collection: 'alerts', itemStyle: alert.imageStyle, image: alert.image, label: title),
                 ),
-                Expanded(
-                  child: _AlertCardBody(alert: alert, resolvedLink: resolvedLink, compact: compact),
-                ),
-              ]),
+                _AlertCardBody(alert: alert, resolvedLink: resolvedLink, compact: compact),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

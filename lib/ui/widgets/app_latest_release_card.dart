@@ -262,15 +262,13 @@ class AppLatestReleaseCard extends StatelessWidget {
                     constraints.maxWidth >= 520 &&
                     textScale < 1.5;
                 if (sideBySide) {
-                  return IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(child: downloadButtons[0]),
-                        const SizedBox(width: Space.m),
-                        Expanded(child: downloadButtons[1]),
-                      ],
-                    ),
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(child: downloadButtons[0]),
+                      const SizedBox(width: Space.m),
+                      Expanded(child: downloadButtons[1]),
+                    ],
                   );
                 }
                 return Column(
@@ -352,7 +350,7 @@ class _ReleaseDownloadButton extends StatelessWidget {
         style: FilledButton.styleFrom(
           backgroundColor: poster.espressoSurface,
           foregroundColor: poster.espressoInk,
-          minimumSize: const Size(48, 48),
+          minimumSize: const Size(48, 60),
           padding: const EdgeInsets.symmetric(horizontal: Space.l, vertical: Space.m),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(kPosterRadius),
@@ -368,7 +366,7 @@ class _ReleaseDownloadButton extends StatelessWidget {
       onPressed: onPressed,
       style: OutlinedButton.styleFrom(
         foregroundColor: poster.parchmentInk,
-        minimumSize: const Size(48, 48),
+        minimumSize: const Size(48, 60),
         padding: const EdgeInsets.symmetric(horizontal: Space.l, vertical: Space.m),
         side: BorderSide(color: poster.goldBorder, width: kPosterBorderWidth),
         shape: RoundedRectangleBorder(

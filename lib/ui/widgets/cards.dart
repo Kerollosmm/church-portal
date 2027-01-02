@@ -888,9 +888,9 @@ class NextMassCard extends ConsumerWidget {
           onEspresso: true,
         ),
       ];
-      // Avoid LayoutBuilder here so NextMassCard works inside HomePage's
-      // IntrinsicHeight row on desktop while still laying out side-by-side
-      // when wide.
+      // Avoid LayoutBuilder here so NextMassCard stays compatible with callers
+      // that measure intrinsic dimensions while laying out side-by-side when
+      // wide.
       if (useWideRow) {
         children.add(Row(
           key: const Key('nextMassWideRow'),

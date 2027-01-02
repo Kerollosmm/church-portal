@@ -286,34 +286,38 @@ class _TimelineItem extends StatelessWidget {
   const _TimelineItem({required this.meeting, required this.isLast, required this.todayWeekday});
 
   @override
-  Widget build(BuildContext context) => IntrinsicHeight(
-        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          ExcludeSemantics(
-            child: SizedBox(
-              width: 28,
-              child: Column(children: [
-                const SizedBox(height: 18),
-                Container(
-                  width: 14,
-                  height: 14,
-                  decoration: BoxDecoration(
-                    color: context.pal.ornament,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: context.pal.primary, width: 2),
-                  ),
+  Widget build(BuildContext context) => Stack(
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 36, bottom: 12),
+            child: _MeetingCard(meeting: meeting, todayWeekday: todayWeekday),
+          ),
+          PositionedDirectional(
+            start: 7,
+            top: 18,
+            width: 14,
+            height: 14,
+            child: ExcludeSemantics(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: context.pal.ornament,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: context.pal.primary, width: 2),
                 ),
-                if (!isLast) Expanded(child: Container(width: 2, color: context.pal.ornament.withValues(alpha: 0.5))),
-              ]),
+              ),
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: _MeetingCard(meeting: meeting, todayWeekday: todayWeekday),
+          if (!isLast)
+            PositionedDirectional(
+              start: 13,
+              top: 32,
+              bottom: 0,
+              width: 2,
+              child: ExcludeSemantics(
+                child: ColoredBox(color: context.pal.ornament.withValues(alpha: 0.5)),
+              ),
             ),
-          ),
-        ]),
+        ],
       );
 }
 
