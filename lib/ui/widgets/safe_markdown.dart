@@ -21,6 +21,9 @@ import 'poster_system.dart' show FocusRingInkWell;
 /// as clearly tappable `>= 48x48` action pills below the `SelectionArea` so
 /// mobile visitors can tap them reliably without fighting text selection.
 class SafeMarkdown extends StatefulWidget {
+  @visibleForTesting
+  static int debugParseCount = 0;
+
   final String data;
   final TextStyle style;
   final bool westernBidi;
@@ -39,6 +42,50 @@ final _westernBidiTokenRe = RegExp(
 
 class _SafeMarkdownState extends State<SafeMarkdown> {
   final List<TapGestureRecognizer> _recognizers = [];
+  late List<MdBlock> _blocks;
+  late TextDirection _dir;
+  late List<_SafeLinkEntry> _links;
+  late List<List<TapGestureRecognizer?>> _spanRecognizers;
+
+  @override
+  void initState() {
+    super.initState();
+    _rebuildParsedState();
+  }
+
+  @override
+  void didUpdateWidget(covariant SafeMarkdown oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.data != widget.data) {
+      _rebuildParsedState();
+    }
+  }
+
+  void _rebuildParsedState() {
+    _clearRecognizers();
+    assert(() {
+      SafeMarkdown.debugParseCount++;
+      return true;
+    }());
+    _blocks = parseSimpleMarkdown(widget.data);
+    final visibleText = _blocks.map((b) => b.plainText).join('\n');
+    _dir = prefersRtlDirection(visibleText) ? TextDirection.rtl : TextDirection.ltr;
+    _links = _collectUniqueLinks(_blocks);
+    _spanRecognizers = [
+      for (final b in _blocks)
+        [
+          for (final s in b.spans) _createRecognizer(s.link),
+        ],
+    ];
+  }
+
+  TapGestureRecognizer? _createRecognizer(String? link) {
+    final safe = link == null ? null : safeLinkTarget(link);
+    if (safe == null) return null;
+    final t = TapGestureRecognizer()..onTap = () => _open(safe);
+    _recognizers.add(t);
+    return t;
+  }
 
   void _clearRecognizers() {
     for (final r in _recognizers) {
@@ -54,6 +101,7 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
   }
 
   void _open(String target) {
+    if (!mounted) return;
     final safe = safeLinkTarget(target);
     if (safe == null) return;
     if (safe.startsWith('/')) {
@@ -110,24 +158,18 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
     return normalizeDigits(text);
   }
 
-  InlineSpan _span(MdInline r, Color linkColor, TextDirection dir) {
+  InlineSpan _span(MdInline r, TapGestureRecognizer? rec, Color linkColor, TextDirection dir) {
     var style = TextStyle(
       fontWeight: r.bold ? FontWeight.w700 : null,
       fontStyle: r.italic ? FontStyle.italic : null,
     );
-    GestureRecognizer? rec;
-    final link = r.link;
-    final safe = link == null ? null : safeLinkTarget(link);
-    if (safe != null) {
+    if (rec != null) {
       style = style.copyWith(
         color: linkColor,
         fontWeight: r.bold ? FontWeight.w700 : FontWeight.w600,
         decoration: TextDecoration.underline,
         decorationColor: linkColor,
       );
-      final t = TapGestureRecognizer()..onTap = () => _open(safe);
-      _recognizers.add(t);
-      rec = t;
     }
     return TextSpan(
       text: _formatText(r.text, dir),
@@ -249,17 +291,16 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
 
   @override
   Widget build(BuildContext context) {
-    _clearRecognizers();
     final pal = context.pal;
     final linkColor = pal.dark ? pal.goldText : pal.primary;
-    final blocks = parseSimpleMarkdown(widget.data);
-    final visibleText = blocks.map((b) => b.plainText).join('\n');
-    final dir = prefersRtlDirection(visibleText) ? TextDirection.rtl : TextDirection.ltr;
     final children = <Widget>[];
-    for (var i = 0; i < blocks.length; i++) {
-      final b = blocks[i];
+    for (var i = 0; i < _blocks.length; i++) {
+      final b = _blocks[i];
+      final recs = _spanRecognizers[i];
       final text = Text.rich(
-        TextSpan(children: b.spans.map((s) => _span(s, linkColor, dir)).toList()),
+        TextSpan(children: [
+          for (var j = 0; j < b.spans.length; j++) _span(b.spans[j], recs[j], linkColor, _dir),
+        ]),
         style: widget.style,
       );
       final gap = i == 0 ? 0.0 : (b.kind == MdBlockKind.paragraph || b.kind == MdBlockKind.heading ? 8.0 : 4.0);
@@ -271,7 +312,7 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
               constraints: BoxConstraints(minWidth: b.kind == MdBlockKind.bullet ? 16 : 24),
               child: Padding(
                 padding: const EdgeInsetsDirectional.only(end: 6),
-                child: Text(b.kind == MdBlockKind.bullet ? '•' : _formatText(b.marker, dir), style: widget.style),
+                child: Text(b.kind == MdBlockKind.bullet ? '•' : _formatText(b.marker, _dir), style: widget.style),
               ),
             ),
             Expanded(child: text),
@@ -281,9 +322,8 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
         children.add(Padding(padding: EdgeInsets.only(top: gap), child: text));
       }
     }
-    final links = _collectUniqueLinks(blocks);
     return Directionality(
-      textDirection: dir,
+      textDirection: _dir,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -291,14 +331,14 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
           SelectionArea(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: children),
           ),
-          if (links.isNotEmpty) ...[
+          if (_links.isNotEmpty) ...[
             const SizedBox(height: 10),
             Wrap(
               key: const Key('safeMarkdownLinksBar'),
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (var i = 0; i < links.length; i++) _buildLinkPill(context, i, links[i], dir),
+                for (var i = 0; i < _links.length; i++) _buildLinkPill(context, i, _links[i], _dir),
               ],
             ),
           ],

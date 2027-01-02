@@ -2346,6 +2346,11 @@ Future<void> _testReplyCopyAndWhatsAppShare(WidgetTester tester) async {
     }
     final copyBtn = find.byKey(const Key('askCopyButton_1'));
     final waBtn = find.byKey(const Key('askWhatsAppShareButton_1'));
+    await tester.scrollUntilVisible(
+      copyBtn,
+      -200,
+      scrollable: find.descendant(of: find.byKey(const Key('askChatList')), matching: find.byType(Scrollable)).first,
+    );
     expect(copyBtn, findsOneWidget, reason: '$themeKey answer');
     expect(waBtn, findsOneWidget, reason: '$themeKey answer');
     expect(tester.getSize(copyBtn).width, greaterThanOrEqualTo(48));

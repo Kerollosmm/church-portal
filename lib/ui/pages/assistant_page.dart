@@ -296,7 +296,8 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     final church = settings.value;
     final cfg = ref.watch(assistantSettingsProvider).value ?? AssistantSettings.defaults;
     final features = ref.watch(featuresProvider);
-    ref.watch(nowProvider.select((n) => features.isMeetingsPausedByPresetAt(n.value ?? DateTime.now())));
+    final allowPausedEducation =
+        ref.watch(nowProvider.select((n) => features.isMeetingsPausedByPresetAt(n.value ?? DateTime.now())));
     final routeEnabled = _askRouteEnabled(features, ref.read(nowProvider).value ?? DateTime.now());
     final today = ref.watch(cairoDateProvider);
     final todayKey = cairoDayKey(today);
@@ -348,26 +349,23 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
           )
         : const <String>[];
     final wide = MediaQuery.sizeOf(context).width >= 900;
-    final chatListView = ListView(
+    final msgCount = session.messages.length;
+    final showTrailingBusy = session.busy && !session.hasInPlaceRetry;
+    final totalItems = 1 + msgCount + (showTrailingBusy ? 1 : 0) + (followUps.isNotEmpty ? 1 : 0);
+    final chatListView = ListView.builder(
       key: const Key('askChatList'),
       controller: _scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: EdgeInsets.symmetric(horizontal: wide ? 24 : 16, vertical: wide ? 20 : 14),
-      children: [
-        Center(
-          child: ConstrainedBox(
-            key: const Key('askChatContent'),
-            constraints: const BoxConstraints(maxWidth: _askMaxContentWidth),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (hasUserQuestion && !session.busy)
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: _newConversationButton(context, notifier.resetConversation),
-                  ),
-                if (!hasUserQuestion)
-                  ..._buildEmptyStateContent(
+      itemCount: totalItems,
+      itemBuilder: (context, itemIndex) {
+        final Widget child;
+        if (itemIndex == 0) {
+          child = !hasUserQuestion
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: _buildEmptyStateContent(
                     context,
                     welcome: welcome,
                     suggestions: suggestions,
@@ -378,26 +376,42 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                     quotaExhausted: quotaExhausted,
                     todayReadingsIso: todayReadingsIso,
                   ),
-                for (var i = 0; i < session.messages.length; i++)
-                  session.messages[i].retrying
-                      ? _statusBubble(context)
-                      : _bubble(
-                          session.messages[i],
-                          index: i,
-                          session: session,
-                          church: church,
-                          features: features,
-                          routeEnabled: routeEnabled,
-                          wide: wide,
-                          todayReadingsIso: todayReadingsIso,
-                        ),
-                if (session.busy && !session.hasInPlaceRetry) _statusBubble(context),
-                if (followUps.isNotEmpty) _followUpStrip(context, followUps),
-              ],
-            ),
+                )
+              : (session.busy
+                  ? const SizedBox.shrink()
+                  : Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: _newConversationButton(context, notifier.resetConversation),
+                    ));
+        } else if (itemIndex <= msgCount) {
+          final msgIdx = itemIndex - 1;
+          final msg = session.messages[msgIdx];
+          child = msg.retrying
+              ? _statusBubble(context)
+              : _bubble(
+                  msg,
+                  index: msgIdx,
+                  session: session,
+                  church: church,
+                  features: features,
+                  allowPausedEducation: allowPausedEducation,
+                  wide: wide,
+                  todayReadingsIso: todayReadingsIso,
+                );
+        } else {
+          final tailIdx = itemIndex - 1 - msgCount;
+          child = (showTrailingBusy && tailIdx == 0)
+              ? _statusBubble(context)
+              : _followUpStrip(context, followUps);
+        }
+        return Center(
+          child: ConstrainedBox(
+            key: itemIndex == 0 ? const Key('askChatContent') : null,
+            constraints: const BoxConstraints(maxWidth: _askMaxContentWidth),
+            child: SizedBox(width: double.infinity, child: child),
           ),
-        ),
-      ],
+        );
+      },
     );
     final composer = _composer(
       context,
@@ -899,7 +913,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     required AssistantSessionState session,
     required ChurchSettings? church,
     required FeatureSettings features,
-    required bool Function(String path) routeEnabled,
+    required bool allowPausedEducation,
     required bool wide,
     required String todayReadingsIso,
   }) {
@@ -942,12 +956,6 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
         ),
       );
     } else {
-      final formatted = formatAssistantReply(
-        displayText,
-        arabic: arabicScriptRe.hasMatch(displayText) || (context.isAr && m.error),
-        routeEnabled: routeEnabled,
-        todayReadingsIso: todayReadingsIso,
-      );
       final failureActions = _failureActions(m, index: index, session: session, church: church, features: features);
       final canShareReply = m.outcome == AssistantOutcome.answer &&
           !m.error &&
@@ -956,9 +964,6 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
           m.retryQuestion == null &&
           index >= 0 &&
           displayText.trim().isNotEmpty;
-      final actions = failureActions.isNotEmpty
-          ? failureActions
-          : (canShareReply ? _replyActions(context, index: index, formattedReply: formatted) : const <Widget>[]);
       final accent = m.error ? pal.alert : (pal.dark ? pal.controlBorder : poster.gold);
       content = ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680),
@@ -970,20 +975,19 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
             borderRadius: m.error ? BorderRadius.circular(12) : null,
             border: BorderDirectional(start: BorderSide(color: accent, width: 3.0)),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SafeMarkdown(
-                formatted,
-                westernBidi: true,
-                style: TextStyle(color: m.error ? pal.alert : poster.parchmentInk, fontSize: wide ? 16 : 15, height: 1.7),
-              ),
-              if (actions.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: actions),
-              ],
-            ],
+          child: _AssistantReplyBubble(
+            input: (
+              displayText: displayText,
+              isAr: context.isAr,
+              isError: m.error,
+              features: features,
+              allowPausedEducation: allowPausedEducation,
+              todayReadingsIso: todayReadingsIso,
+            ),
+            style: TextStyle(color: m.error ? pal.alert : poster.parchmentInk, fontSize: wide ? 16 : 15, height: 1.7),
+            actionsBuilder: (ctx, formatted) => failureActions.isNotEmpty
+                ? failureActions
+                : (canShareReply ? _replyActions(ctx, index: index, formattedReply: formatted) : const <Widget>[]),
           ),
         ),
       );
@@ -996,8 +1000,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   }
 
   List<Widget> _replyActions(BuildContext context, {required int index, required String formattedReply}) {
-    final plainText = formatAssistantPlainText(formattedReply);
-    if (plainText.isEmpty) return const [];
+    if (formattedReply.trim().isEmpty) return const [];
     final style = _outlinedActionStyle(context, weight: FontWeight.w500, hPad: 12);
     return [
       Semantics(
@@ -1006,12 +1009,16 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
           Key('askCopyButton_$index'),
           style,
           (Icons.copy_rounded, context.tr('copy')),
-          () => copyTextWithFeedback(
-            context,
-            text: plainText,
-            copiedMessage: context.tr('copied'),
-            copyFailedMessage: context.tr('askCopyFailed'),
-          ),
+          () {
+            final plainText = formatAssistantPlainText(formattedReply);
+            if (plainText.isEmpty) return;
+            copyTextWithFeedback(
+              context,
+              text: plainText,
+              copiedMessage: context.tr('copied'),
+              copyFailedMessage: context.tr('askCopyFailed'),
+            );
+          },
         ),
       ),
       Semantics(
@@ -1021,6 +1028,8 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
           style,
           (Icons.chat_rounded, context.tr('shareWhatsapp')),
           () async {
+            final plainText = formatAssistantPlainText(formattedReply);
+            if (plainText.isEmpty) return;
             final launched = await openWhatsApp('', text: boundWhatsAppShareText(plainText));
             if (!launched && context.mounted) {
               await copyTextWithFeedback(
@@ -1083,6 +1092,75 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
         _actionBtn(const Key('askFailureWhatsAppButton'), quietStyle,
             (Icons.chat_rounded, context.tr('whatsapp')), () => openWhatsApp(whatsapp)),
     ];
+  }
+}
+
+class _AssistantReplyBubble extends StatefulWidget {
+  final _ReplyFormatInput input;
+  final TextStyle style;
+  final List<Widget> Function(BuildContext context, String formattedReply) actionsBuilder;
+
+  const _AssistantReplyBubble({
+    required this.input,
+    required this.style,
+    required this.actionsBuilder,
+  });
+
+  @override
+  State<_AssistantReplyBubble> createState() => _AssistantReplyBubbleState();
+}
+
+typedef _ReplyFormatInput = ({
+  String displayText,
+  bool isAr,
+  bool isError,
+  FeatureSettings features,
+  bool allowPausedEducation,
+  String todayReadingsIso,
+});
+
+class _AssistantReplyBubbleState extends State<_AssistantReplyBubble> {
+  late String _formatted;
+
+  @override
+  void initState() {
+    super.initState();
+    _formatted = _computeFormatted(widget.input);
+  }
+
+  @override
+  void didUpdateWidget(covariant _AssistantReplyBubble oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.input != widget.input) {
+      _formatted = _computeFormatted(widget.input);
+    }
+  }
+
+  static String _computeFormatted(_ReplyFormatInput input) {
+    final arabic = arabicScriptRe.hasMatch(input.displayText) || (input.isAr && input.isError);
+    return formatAssistantReply(
+      input.displayText,
+      arabic: arabic,
+      routeEnabled: (path) =>
+          (input.allowPausedEducation && path == '/church-education') || input.features.routeEnabled(path),
+      todayReadingsIso: input.todayReadingsIso,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final actions = widget.actionsBuilder(context, _formatted);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SafeMarkdown(_formatted, westernBidi: true, style: widget.style),
+        if (actions.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: actions),
+        ],
+      ],
+    );
   }
 }
 
