@@ -1,4 +1,4 @@
-import 'dart:async' show unawaited;
+import 'dart:async' show Timer, unawaited;
 import 'dart:math' as math;
 
 // ignore: unnecessary_import
@@ -46,6 +46,9 @@ VoidCallback? debugOnReadingsThemeBuilt;
 
 @visibleForTesting
 VoidCallback? debugOnKatamerosItemsBuilt;
+
+@visibleForTesting
+VoidCallback? debugOnOutlineSync;
 
 /// Max reading column width on desktop/tablet screens (comfortable <=72ch measure).
 const double kReadingsMaxWidth = 660;
@@ -198,9 +201,11 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   double _currentJumpBarExtent = 58.0;
   final ValueNotifier<String?> _activeOutlineId = ValueNotifier<String?>(null);
   final ValueNotifier<double> _scrollProgress = ValueNotifier<double>(0.0);
+  static const Duration _outlineSyncThrottle = Duration(milliseconds: 100);
   int _jumpGeneration = 0;
   bool _isProgrammaticJump = false;
   bool _outlineSyncScheduled = false;
+  Timer? _outlineSyncTimer;
   double _scrollAccumulator = 0.0;
   final Set<String> _collapsedSections = {};
   int _collapsedVersion = 0;
@@ -273,6 +278,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       final newTab = widget.initialTab == 'verse' ? 1 : 0;
       if (_selectedTab != newTab) {
         if (newTab == 1) {
+          _cancelOutlineSync();
           _resetFocusPostFrame();
         }
         _selectedTab = newTab;
@@ -298,6 +304,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   @override
   void dispose() {
+    _cancelOutlineSync();
     _datePickerHandle.dispose();
     _activeOutlineId.dispose();
     _scrollProgress.dispose();
@@ -322,7 +329,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     _scrollAccumulator = 0.0;
     _jumpGeneration++;
     _isProgrammaticJump = false;
-    _outlineSyncScheduled = false;
+    _cancelOutlineSync();
     _activeOutlineId.value = null;
     _scrollProgress.value = 0.0;
     _anchorKeys.clear();
@@ -456,33 +463,65 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     }
   }
 
-  void _scheduleOutlineSync() {
+  void _cancelOutlineSync() {
+    _outlineSyncTimer?.cancel();
+    _outlineSyncTimer = null;
+    _outlineSyncScheduled = false;
+  }
+
+  void _requestOutlineSyncFrame() {
     if (_isProgrammaticJump || _outlineSyncScheduled || _readings == null) return;
     _outlineSyncScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      final wasScheduled = _outlineSyncScheduled;
       _outlineSyncScheduled = false;
-      if (!mounted || _isProgrammaticJump || _selectedTab != 0) return;
+      if (!wasScheduled || !mounted || _isProgrammaticJump || _selectedTab != 0) return;
       _syncActiveOutlineFromScroll();
     });
   }
 
+  void _scheduleOutlineSync({bool immediate = false}) {
+    if (_isProgrammaticJump || _readings == null) return;
+    if (immediate) {
+      _outlineSyncTimer?.cancel();
+      _outlineSyncTimer = null;
+      _requestOutlineSyncFrame();
+      return;
+    }
+    if (_outlineSyncScheduled || _outlineSyncTimer != null) return;
+    _outlineSyncTimer = Timer(_outlineSyncThrottle, () {
+      _outlineSyncTimer = null;
+      if (!mounted || _isProgrammaticJump || _selectedTab != 0) return;
+      _requestOutlineSyncFrame();
+    });
+  }
+
   void _syncActiveOutlineFromScroll() {
+    debugOnOutlineSync?.call();
     final outline = _currentOutline;
     if (outline.length < 2 || !_scrollController.hasClients) return;
     final scrollOffset = _scrollController.position.pixels;
+    if (scrollOffset <= 24.0) {
+      final firstId = outline.first.id;
+      if (_activeOutlineId.value != firstId) {
+        _activeOutlineId.value = firstId;
+      }
+      return;
+    }
+    final thresholdY = _jumpBarBottomY() + 16.0;
     final anchorTops = <String, double>{};
-    if (scrollOffset > 24.0) {
-      for (final entry in outline) {
-        final box = _anchorKeys[entry.id]?.currentContext?.findRenderObject() as RenderBox?;
-        if (box != null && box.attached && box.hasSize) {
-          anchorTops[entry.id] = box.localToGlobal(Offset.zero).dy;
-        }
+    for (final entry in outline) {
+      final box = _anchorKeys[entry.id]?.currentContext?.findRenderObject() as RenderBox?;
+      if (box != null && box.attached && box.hasSize) {
+        final top = box.localToGlobal(Offset.zero).dy;
+        anchorTops[entry.id] = top;
+        if (top > thresholdY) break;
       }
     }
     final nextId = resolveActiveReadingsOutlineId(
       outline: outline,
       anchorTops: anchorTops,
-      thresholdY: _jumpBarBottomY() + 16.0,
+      thresholdY: thresholdY,
       scrollOffset: scrollOffset,
     );
     if (nextId != null && nextId != _activeOutlineId.value) {
@@ -501,6 +540,20 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   bool _onScrollMetricsNotification(ScrollMetricsNotification n) {
     if (_selectedTab != 0 || n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
     _updateScrollProgress(n.metrics);
+    return false;
+  }
+
+  bool _onScrollEndNotification(ScrollEndNotification n) {
+    if (_selectedTab != 0 || n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
+    _updateScrollProgress(n.metrics);
+    if (_isProgrammaticJump) return false;
+    _scheduleOutlineSync(immediate: true);
+    return false;
+  }
+
+  bool _onScrollEvent(ScrollNotification n) {
+    if (n is ScrollUpdateNotification) return _onScrollNotification(n);
+    if (n is ScrollEndNotification) return _onScrollEndNotification(n);
     return false;
   }
 
@@ -701,6 +754,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     if (_selectedTab == tab) return;
     _pendingSynaxariumJump = false;
     if (tab == 1) {
+      _cancelOutlineSync();
       ref.read(readerFocusModeProvider.notifier).setFocus(false);
     }
     _scrollProgress.value = 0.0;
@@ -1965,8 +2019,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
     return NotificationListener<ScrollMetricsNotification>(
       onNotification: _onScrollMetricsNotification,
-      child: NotificationListener<ScrollUpdateNotification>(
-        onNotification: _onScrollNotification,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onScrollEvent,
         child: CustomScrollView(
         key: _scrollViewKey,
         controller: _scrollController,

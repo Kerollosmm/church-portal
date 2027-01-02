@@ -6,6 +6,8 @@ import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
+import 'package:church_portal/ui/pages/readings_widgets.dart' show debugOnReadingsJumpBarStripBuild;
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -93,23 +95,31 @@ class _BuildCounters {
   int page = 0;
   int theme = 0;
   int items = 0;
+  int strip = 0;
+  int outlineSync = 0;
 
   void attach() {
     debugOnReadingsPageBuild = () => page++;
     debugOnReadingsThemeBuilt = () => theme++;
     debugOnKatamerosItemsBuilt = () => items++;
+    debugOnReadingsJumpBarStripBuild = () => strip++;
+    debugOnOutlineSync = () => outlineSync++;
   }
 
   void reset() {
     page = 0;
     theme = 0;
     items = 0;
+    strip = 0;
+    outlineSync = 0;
   }
 
   void detach() {
     debugOnReadingsPageBuild = null;
     debugOnReadingsThemeBuilt = null;
     debugOnKatamerosItemsBuilt = null;
+    debugOnReadingsJumpBarStripBuild = null;
+    debugOnOutlineSync = null;
   }
 
   (int, int, int) snapshot() => (page, theme, items);
@@ -225,6 +235,116 @@ void _registerMemoizationTests() {
   });
 }
 
+RenderRepaintBoundary? _nearestRepaintBoundary(RenderObject? node) {
+  var current = node;
+  while (current != null) {
+    if (current is RenderRepaintBoundary) return current;
+    current = current.parent;
+  }
+  return null;
+}
+
+bool _isDescendantRenderObject(RenderObject ancestor, RenderObject? node) {
+  var current = node?.parent;
+  while (current != null) {
+    if (identical(current, ancestor)) return true;
+    current = current.parent;
+  }
+  return false;
+}
+
+void _registerHairlineIsolationTest() {
+  testWidgets('progress hairline has its own RepaintBoundary and scroll updates trigger 0 jump-bar strip rebuilds',
+      (tester) async {
+    final counters = _BuildCounters()..attach();
+    addTearDown(counters.detach);
+
+    await _pumpReadings(tester);
+    counters.reset();
+
+    final jumpBarRender = tester.renderObject(find.byKey(const Key('readingsJumpBar')));
+    final hairlineBoundary = _nearestRepaintBoundary(
+      tester.renderObject(find.byKey(const Key('readingsScrollProgressFill'))),
+    );
+    final stripBoundary = _nearestRepaintBoundary(
+      tester.renderObject(find.byKey(const Key('readingsJumpBarScroll'))),
+    );
+    expect(
+      (
+        hairlineBoundary != null,
+        _isDescendantRenderObject(jumpBarRender, hairlineBoundary),
+        !identical(hairlineBoundary, stripBoundary),
+      ),
+      (true, true, true),
+    );
+
+    final scrollView = find.byType(CustomScrollView);
+    // Settle initial overlapsContent + focus-mode chrome transition first.
+    await tester.drag(scrollView, const Offset(0, -120));
+    await tester.pumpAndSettle();
+    counters.reset();
+
+    for (var i = 0; i < 4; i++) {
+      await tester.drag(scrollView, const Offset(0, -20));
+      await tester.pumpAndSettle();
+    }
+    expect((counters.page, counters.strip), (0, 0));
+  });
+}
+
+void _registerOutlineThrottleTest() {
+  testWidgets('rapid scroll burst throttles outline sync below frame count and converges on scroll end',
+      (tester) async {
+    final counters = _BuildCounters()..attach();
+    addTearDown(counters.detach);
+
+    await _pumpReadings(tester);
+    final pal = buildTheme(const Locale('ar')).extension<OccasionColors>()!;
+    counters.reset();
+
+    final scrollCenter = tester.getCenter(find.byType(CustomScrollView));
+    final gesture = await tester.startGesture(scrollCenter);
+    const burstFrames = 12;
+    for (var i = 0; i < burstFrames; i++) {
+      await gesture.moveBy(const Offset(0, -140));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final midBurstSyncs = counters.outlineSync;
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    final activeAfterSettle = _selectedChipId(tester, pal.primary);
+    expect(
+      (midBurstSyncs < burstFrames, midBurstSyncs <= 3, activeAfterSettle != null && activeAfterSettle != 'section_vespers'),
+      (true, true, true),
+    );
+    expect(counters.page, 0);
+  });
+}
+
+void _registerOutlineTimerCleanupTest() {
+  testWidgets('disposing ReadingsPage during an active scroll burst cancels pending outline sync timers',
+      (tester) async {
+    final counters = _BuildCounters()..attach();
+    addTearDown(counters.detach);
+
+    await _pumpReadings(tester);
+    counters.reset();
+
+    final gesture = await tester.startGesture(tester.getCenter(find.byType(CustomScrollView)));
+    await gesture.moveBy(const Offset(0, -120));
+    await tester.pump(const Duration(milliseconds: 16));
+
+    // Unmount ReadingsPage before the 100ms throttle timer fires or scroll settles.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(counters.outlineSync, 0);
+  });
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(CairoTime.ensureInitialized);
@@ -237,5 +357,8 @@ void main() {
   group('ReadingsPage scroll rebuild performance', () {
     _registerScrollRebuildTest();
     _registerMemoizationTests();
+    _registerHairlineIsolationTest();
+    _registerOutlineThrottleTest();
+    _registerOutlineTimerCleanupTest();
   });
 }

@@ -141,6 +141,56 @@ String _resolveJumpBarActiveId(List<ReadingsOutlineEntry> entries, String? rawId
   return entries.first.id;
 }
 
+@visibleForTesting
+VoidCallback? debugOnReadingsJumpBarStripBuild;
+
+@visibleForTesting
+({double progress, Rect fillRect, TextDirection textDirection})? debugInspectProgressHairline(
+  CustomPaint paint,
+  Size size,
+) {
+  final painter = paint.painter;
+  if (painter is! _ReadingsProgressHairlinePainter) return null;
+  return (
+    progress: painter.progress,
+    fillRect: painter.fillRect(size),
+    textDirection: painter.textDirection,
+  );
+}
+
+class _ReadingsProgressHairlinePainter extends CustomPainter {
+  final ValueListenable<double> progressListenable;
+  final Color color;
+  final TextDirection textDirection;
+
+  _ReadingsProgressHairlinePainter({
+    required this.progressListenable,
+    required this.color,
+    required this.textDirection,
+  }) : super(repaint: progressListenable);
+
+  double get progress => progressListenable.value.clamp(0.0, 1.0);
+
+  Rect fillRect(Size size) {
+    final width = size.width * progress;
+    final left = textDirection == TextDirection.rtl ? size.width - width : 0.0;
+    return Rect.fromLTWH(left, 0.0, width, size.height);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final clamped = progress;
+    if (clamped <= 0.0 || size.isEmpty) return;
+    canvas.drawRect(fillRect(size), Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_ReadingsProgressHairlinePainter oldDelegate) =>
+      progressListenable != oldDelegate.progressListenable ||
+      color != oldDelegate.color ||
+      textDirection != oldDelegate.textDirection;
+}
+
 /// Pinned horizontal jump bar for Katameros liturgical sections and key sub-readings.
 class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
   final List<ReadingsOutlineEntry> entries;
@@ -173,30 +223,29 @@ class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
   @override
   double get maxExtent => extent;
 
-  Widget _buildProgressHairline() {
+  Widget _buildProgressHairline(BuildContext context) {
     final listenable = scrollProgressListenable;
     if (listenable == null) return const SizedBox.shrink();
     final barColor = pal.dark ? pal.primary : pal.goldText;
+    final textDirection = Directionality.of(context);
     return Positioned(
       left: 0,
       right: 0,
       bottom: 0,
       height: 2,
-      child: IgnorePointer(
-        child: ExcludeSemantics(
-          child: SizedBox(
-            key: const Key('readingsScrollProgressBar'),
-            width: double.infinity,
-            height: 2,
-            child: ValueListenableBuilder<double>(
-              valueListenable: listenable,
-              builder: (context, progress, _) => Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: FractionallySizedBox(
-                  key: const Key('readingsScrollProgressFill'),
-                  widthFactor: progress.clamp(0.0, 1.0),
-                  heightFactor: 1.0,
-                  child: ColoredBox(color: barColor),
+      child: RepaintBoundary(
+        child: IgnorePointer(
+          child: ExcludeSemantics(
+            child: SizedBox(
+              key: const Key('readingsScrollProgressBar'),
+              width: double.infinity,
+              height: 2,
+              child: CustomPaint(
+                key: const Key('readingsScrollProgressFill'),
+                painter: _ReadingsProgressHairlinePainter(
+                  progressListenable: listenable,
+                  color: barColor,
+                  textDirection: textDirection,
                 ),
               ),
             ),
@@ -249,7 +298,7 @@ class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
                     ),
                   ),
                 ),
-                _buildProgressHairline(),
+                _buildProgressHairline(context),
               ],
             ),
           ),
@@ -430,6 +479,7 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
 
   @override
   Widget build(BuildContext context) {
+    debugOnReadingsJumpBarStripBuild?.call();
     final pal = widget.pal;
     return Stack(
       key: _viewportKey,
