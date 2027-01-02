@@ -107,6 +107,62 @@ void main() {
       expect(parseDailyVerses('[]'), isEmpty);
       expect(parseDailyVerses('{"verses": [{"textAr": 1}, {"textAr": "نص", "refAr": "مرجع"}]}'), hasLength(1));
     });
+
+    test('parseDailyVerseAtIndex and parseDailyVerseAtIndexFromBytes match parseDailyVerses for all 366 days', () {
+      final bytes = File(dailyVersesAsset).readAsBytesSync();
+      var mismatches = 0;
+      for (var day = 1; day <= 366; day++) {
+        final expected = _verses[day - 1];
+        final fromStr = parseDailyVerseAtIndex(_asset, day);
+        final fromBytes = parseDailyVerseAtIndexFromBytes(bytes, day);
+        final strOk = fromStr != null &&
+            fromStr.textAr == expected.textAr &&
+            fromStr.refAr == expected.refAr &&
+            fromStr.textEn == expected.textEn &&
+            fromStr.refEn == expected.refEn;
+        final bytesOk = fromBytes != null &&
+            fromBytes.textAr == expected.textAr &&
+            fromBytes.refAr == expected.refAr &&
+            fromBytes.textEn == expected.textEn &&
+            fromBytes.refEn == expected.refEn;
+        if (!strOk || !bytesOk) mismatches++;
+      }
+      expect(mismatches, 0);
+    });
+
+    test('single-index parsers handle wraps, escapes, nested keys, malformed entries, and invalid roots', () {
+      const tricky = r'{"note":"fake \"verses\":[1]","nested":{"verses":[{"textAr":"x","refAr":"y"}]},'
+          r'"verses":[{"textAr":"قال \"سلام {لكم}\" \\","refAr":"يو ٢٠: ١٩"},'
+          r'{"textAr":"الثانية","refAr":"مز ١: ١"}]}';
+      final trickyBytes = Uint8List.fromList(utf8.encode(tricky));
+      final malformed = '{"verses":[{"textAr":1},{"textAr":"صحيحة","refAr":"مز ٢: ١"}]}';
+      final malformedBytes = Uint8List.fromList(utf8.encode(malformed));
+
+      expect(
+        {
+          'escapedStr': parseDailyVerseAtIndex(tricky, 1)?.textAr,
+          'escapedBytes': parseDailyVerseAtIndexFromBytes(trickyBytes, 1)?.textAr,
+          'wrapStr': parseDailyVerseAtIndex(tricky, 3)?.textAr,
+          'wrapBytes': parseDailyVerseAtIndexFromBytes(trickyBytes, 3)?.textAr,
+          'nonPositive': parseDailyVerseAtIndex(tricky, 0)?.textAr,
+          'malformedStr': parseDailyVerseAtIndex(malformed, 1)?.textAr,
+          'malformedBytes': parseDailyVerseAtIndexFromBytes(malformedBytes, 1)?.textAr,
+          'invalidRoot': parseDailyVerseAtIndex('[]', 1),
+          'badJson': parseDailyVerseAtIndex('{broken', 1),
+        },
+        {
+          'escapedStr': r'قال "سلام {لكم}" \',
+          'escapedBytes': r'قال "سلام {لكم}" \',
+          'wrapStr': r'قال "سلام {لكم}" \',
+          'wrapBytes': r'قال "سلام {لكم}" \',
+          'nonPositive': 'الثانية',
+          'malformedStr': 'صحيحة',
+          'malformedBytes': 'صحيحة',
+          'invalidRoot': isNull,
+          'badJson': isNull,
+        },
+      );
+    });
   });
 
   group('rotation follows the Cairo calendar day', () {

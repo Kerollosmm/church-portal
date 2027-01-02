@@ -1718,39 +1718,52 @@ class HeroVerse extends ConsumerWidget {
   static Widget _loadingSlot(BuildContext context) =>
       SizedBox(key: const Key('heroVerseLoading'), height: MediaQuery.sizeOf(context).width < 600 ? 148 : 152);
 
+  static ({Verse? verse, bool loading}) _resolveVerse(
+    WidgetRef ref,
+    FeatureSettings features,
+    DateTime liturgicalDate,
+  ) {
+    final hasFixedVerse =
+        features.dailyVerse.mode == DailyVerseConfig.fixed && features.dailyVerse.textAr.trim().isNotEmpty;
+    if (hasFixedVerse) {
+      return (
+        verse: resolveSeasonalVerse(features.dailyVerse, const [], liturgicalDate, day: liturgicalDate),
+        loading: false,
+      );
+    }
+    // Season verse set (ADR-042): read only when an admin set season verses.
+    // Hold the verse until seasons settle so the general verse never flashes
+    // and the bundled asset is never fetched when a season set applies.
+    final seasons = features.seasonVerses.isEmpty ? null : ref.watch(seasonsProvider);
+    if (seasons != null && !seasons.hasValue && !seasons.hasError) {
+      return (verse: null, loading: true);
+    }
+    final seasonSet = seasons == null
+        ? const <Verse>[]
+        : features.seasonVerses.activeSetForLiturgicalDate(seasons.value ?? const <Season>[], liturgicalDate);
+    if (seasonSet.isNotEmpty) {
+      return (
+        verse: resolveSeasonalVerse(features.dailyVerse, const [], liturgicalDate,
+            day: liturgicalDate, seasonSet: seasonSet),
+        loading: false,
+      );
+    }
+    final verseState = ref.watch(dailyVerseForDayProvider(dayOfYear(liturgicalDate)));
+    return (verse: verseState.value, loading: !verseState.hasValue && !verseState.hasError);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (!ref.watch(featuresReadyProvider)) return const SizedBox.shrink();
     final features = ref.watch(featuresProvider);
     if (!features.enabled(Sections.dailyVerse)) return const SizedBox.shrink();
-    final versesState = ref.watch(dailyVersesProvider);
-    final verses = versesState.value ?? const <Verse>[];
-    final cairoDate = ref.watch(cairoDateProvider);
-    // Season verse set (ADR-042): read only when an admin set season verses.
-    // The seasons stream is usually already open for the next-service card;
-    // when that card is hidden (or the schedule is off) this opens the one
-    // seasons listener itself (CodeRabbit review on PR #33).
-    final seasons = features.seasonVerses.isEmpty ? null : ref.watch(seasonsProvider);
-    // Hold the verse until the seasons settle, so the general verse never
-    // flashes before the season's (CodeRabbit review on PR #33), while keeping
-    // the 88 px loading slot so CTAs do not jump when seasons settle (PR 6G).
-    if (seasons != null && !seasons.hasValue && !seasons.hasError) {
-      return _loadingSlot(context);
-    }
-    final seasonList = seasons?.value ?? const <Season>[];
     final liturgicalDate = ref.watch(liturgicalDayProvider.select((d) => d.date));
-    final seasonSet = seasons == null
-        ? const <Verse>[]
-        : features.seasonVerses.activeSetForLiturgicalDate(seasonList, liturgicalDate);
-    final verse = resolveSeasonalVerse(features.dailyVerse, verses, cairoDate,
-        day: liturgicalDate, seasonSet: seasonSet);
+    final resolved = _resolveVerse(ref, features, liturgicalDate);
+    final verse = resolved.verse;
     if (verse == null) {
-      // Hold an unobtrusive slot while bundled verses parse after PR 6G un-gated
-      // the splash screen on dailyVersesProvider, avoiding a CTA button jump.
-      if (!versesState.hasValue && !versesState.hasError) {
-        return _loadingSlot(context);
-      }
-      return const SizedBox.shrink();
+      // Hold an unobtrusive slot while seasons or bundled verses load,
+      // avoiding a CTA button jump.
+      return resolved.loading ? _loadingSlot(context) : const SizedBox.shrink();
     }
     final narrow = MediaQuery.sizeOf(context).width < 600;
     // ADR-047: English text on the English site when the verse has it, else
