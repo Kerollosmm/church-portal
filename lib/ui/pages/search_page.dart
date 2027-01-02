@@ -178,6 +178,31 @@ String _totalCountLabel(BuildContext context, int count) {
   return context.tr('searchCountMany', {'n': n});
 }
 
+/// 760px inner search column + 24px * 2 desktop horizontal padding in [PageBody].
+const double _kSearchMaxContentWidth = 808;
+
+sealed class _SearchResultRow {
+  const _SearchResultRow();
+}
+
+final class _SearchGroupHeaderRow extends _SearchResultRow {
+  final SearchResultKind kind;
+  final int count;
+  const _SearchGroupHeaderRow({required this.kind, required this.count});
+}
+
+final class _SearchHitRow extends _SearchResultRow {
+  final SearchResult result;
+  const _SearchHitRow(this.result);
+}
+
+typedef _SearchBodyContext = ({
+  SearchViewState viewState,
+  List<_SearchResultRow> rows,
+  FeatureSettings features,
+  SearchSourceStates? sources,
+});
+
 /// Client-side public site search over already-loaded collections (this file
 /// is a deferred chunk, fetched only on `/search`).
 class SearchPage extends ConsumerStatefulWidget {
@@ -195,6 +220,16 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   late String _query;
   late bool _hasInput;
   SearchResultKind? _selectedKind;
+
+  SearchIndex? _cachedIndex;
+  String? _cachedQuery;
+  List<SearchResultGroup> _cachedGroups = const <SearchResultGroup>[];
+  int _cachedTotalHits = 0;
+
+  List<SearchResultGroup>? _cachedRowsGroups;
+  SearchResultKind? _cachedRowsKind;
+  List<_SearchResultRow> _cachedRows = const <_SearchResultRow>[];
+  int _cachedVisibleHits = 0;
 
   @override
   void initState() {
@@ -220,9 +255,61 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _clearQueryCache();
     _controller.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  void _clearQueryCache() {
+    _cachedIndex = null;
+    _cachedQuery = null;
+    _cachedGroups = const <SearchResultGroup>[];
+    _cachedTotalHits = 0;
+    _cachedRowsGroups = null;
+    _cachedRowsKind = null;
+    _cachedRows = const <_SearchResultRow>[];
+    _cachedVisibleHits = 0;
+  }
+
+  ({List<SearchResultGroup> groups, int totalHits}) _resolveQuery(SearchIndex index, String query) {
+    if (identical(_cachedIndex, index) && _cachedQuery == query) {
+      return (groups: _cachedGroups, totalHits: _cachedTotalHits);
+    }
+    final groups = index.query(query);
+    var totalHits = 0;
+    for (final g in groups) {
+      totalHits += g.items.length;
+    }
+    _cachedIndex = index;
+    _cachedQuery = query;
+    _cachedGroups = groups;
+    _cachedTotalHits = totalHits;
+    return (groups: groups, totalHits: totalHits);
+  }
+
+  ({List<_SearchResultRow> rows, int visibleHits}) _resolveResultRows(
+    List<SearchResultGroup> groups,
+    SearchResultKind? effectiveKind,
+  ) {
+    if (identical(_cachedRowsGroups, groups) && _cachedRowsKind == effectiveKind) {
+      return (rows: _cachedRows, visibleHits: _cachedVisibleHits);
+    }
+    final rows = <_SearchResultRow>[];
+    var visibleHits = 0;
+    for (final g in groups) {
+      if (effectiveKind != null && g.kind != effectiveKind) continue;
+      rows.add(_SearchGroupHeaderRow(kind: g.kind, count: g.items.length));
+      for (final r in g.items) {
+        rows.add(_SearchHitRow(r));
+      }
+      visibleHits += g.items.length;
+    }
+    _cachedRowsGroups = groups;
+    _cachedRowsKind = effectiveKind;
+    _cachedRows = rows;
+    _cachedVisibleHits = visibleHits;
+    return (rows: rows, visibleHits: visibleHits);
   }
 
   void _commit(String value, {required bool updateRoute}) {
@@ -436,32 +523,18 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     );
   }
 
-  Widget _buildResults(
-    BuildContext context,
-    List<SearchResultGroup> groups,
-    SearchViewState viewState,
-    FeatureSettings features,
-    SearchSourceStates sources,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final g in groups) ...[
-          Padding(
+  Widget _buildResultRow(BuildContext context, _SearchResultRow row) => switch (row) {
+        _SearchGroupHeaderRow(:final kind, :final count) => Padding(
             padding: const EdgeInsets.only(top: Space.m, bottom: Space.s),
             child: PosterSectionHeader(
-              key: ValueKey('search-group-${g.kind.name}'),
-              title: '${searchKindLabel(context, g.kind)} (${context.isAr ? formatWesternBidi('${g.items.length}') : localDigits(context, '${g.items.length}')})',
+              key: ValueKey('search-group-${kind.name}'),
+              title:
+                  '${searchKindLabel(context, kind)} (${context.isAr ? formatWesternBidi('$count') : localDigits(context, '$count')})',
               titleSize: 21,
             ),
           ),
-          for (final r in g.items) _buildResultTile(context, r),
-        ],
-        if (viewState.hasLoadingSources) _buildPartialLoadingNotice(context),
-        if (viewState.hasFailedSources) _buildPartialErrorBanner(context, features, sources),
-      ],
-    );
-  }
+        _SearchHitRow(:final result) => _buildResultTile(context, result),
+      };
 
   List<(String id, String key)> _enabledSuggestions(FeatureSettings features) => [
         if (features.enabled(Sections.schedule)) ('mass', 'searchSuggestMass'),
@@ -616,13 +689,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     );
   }
 
-  Widget _buildStateBody(
-    BuildContext context,
-    SearchViewState viewState,
-    List<SearchResultGroup> visibleGroups,
-    ({FeatureSettings features, SearchSourceStates? sources}) state,
-  ) =>
-      switch (viewState.kind) {
+  Widget _buildNonResultBody(BuildContext context, _SearchBodyContext body) => switch (body.viewState.kind) {
         SearchViewKind.idle => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -632,7 +699,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 message: context.tr('searchEmptyHint'),
               ),
               const SizedBox(height: Space.m),
-              _buildQuickSuggestions(context, state.features, promptKey: 'searchSuggestionsTitle'),
+              _buildQuickSuggestions(context, body.features, promptKey: 'searchSuggestionsTitle'),
             ],
           ),
         SearchViewKind.loading => Semantics(
@@ -649,7 +716,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               key: const Key('site-search-error'),
               message: context.tr('loadError'),
               retryLabel: context.tr('retry'),
-              onRetry: () => _retryFailedSources(state.features, state.sources!),
+              onRetry: () => _retryFailedSources(body.features, body.sources!),
             ),
           ),
         SearchViewKind.empty => Semantics(
@@ -663,33 +730,66 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   message: context.tr('searchNoResults'),
                 ),
                 const SizedBox(height: Space.m),
-                _buildQuickSuggestions(context, state.features, promptKey: 'searchEmptyAction'),
+                _buildQuickSuggestions(context, body.features, promptKey: 'searchEmptyAction'),
               ],
             ),
           ),
-        SearchViewKind.results => _buildResults(context, visibleGroups, viewState, state.features, state.sources!),
+        SearchViewKind.results => const SizedBox.shrink(),
       };
+
+  List<Widget> _buildStateSlivers(BuildContext context, _SearchBodyContext body) {
+    if (body.viewState.kind == SearchViewKind.results) {
+      return [
+        SliverList.builder(
+          itemCount: body.rows.length,
+          itemBuilder: (context, index) => _buildResultRow(context, body.rows[index]),
+        ),
+        if (body.viewState.hasLoadingSources) SliverToBoxAdapter(child: _buildPartialLoadingNotice(context)),
+        if (body.viewState.hasFailedSources)
+          SliverToBoxAdapter(child: _buildPartialErrorBanner(context, body.features, body.sources!)),
+      ];
+    }
+    return [SliverToBoxAdapter(child: _buildNonResultBody(context, body))];
+  }
+
+  Widget _buildTotalCountSliver(BuildContext context, int visibleHits) => SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Semantics(
+            liveRegion: true,
+            child: Text(
+              _totalCountLabel(context, visibleHits),
+              key: const Key('site-search-total-count'),
+              style: TextStyle(color: context.pal.muted, fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
     registerStrings(searchPageStrings);
     setDocumentRouteMeta(path: '/search', indexable: false, title: context.documentTitle(context.tr('search')));
-    final q = _query.trim();
-    final hasQuery = q.isNotEmpty;
+    final hasQuery = _query.trim().isNotEmpty;
 
     final List<SearchResultGroup> groups;
+    final int totalHits;
     final SearchViewState viewState;
     final FeatureSettings features;
     SearchSourceStates? sources;
     if (!hasQuery) {
+      _clearQueryCache();
       features = ref.watch(featuresProvider);
       groups = const <SearchResultGroup>[];
+      totalHits = 0;
       viewState = const SearchViewState(kind: SearchViewKind.idle);
     } else {
       final snapshot = ref.watch(searchIndexProvider);
       features = snapshot.features;
       sources = snapshot.sources;
-      groups = snapshot.index.query(_query);
+      final resolved = _resolveQuery(snapshot.index, _query);
+      groups = resolved.groups;
+      totalHits = resolved.totalHits;
       viewState = resolveSearchViewState(
         hasQuery: true,
         groups: groups,
@@ -697,44 +797,27 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         sources: sources,
       );
     }
-    final totalHits = groups.fold<int>(0, (sum, g) => sum + g.items.length);
     if (_selectedKind != null && !groups.any((g) => g.kind == _selectedKind)) {
       _selectedKind = null;
     }
     final effectiveKind = groups.length >= 2 ? _selectedKind : null;
-    final visibleGroups =
-        effectiveKind == null ? groups : [for (final g in groups) if (g.kind == effectiveKind) g];
-    final visibleHits = visibleGroups.fold<int>(0, (sum, g) => sum + g.items.length);
+    final (:rows, :visibleHits) =
+        hasQuery ? _resolveResultRows(groups, effectiveKind) : (rows: const <_SearchResultRow>[], visibleHits: 0);
 
     return PageBody(
       header: PageHeader(title: context.tr('search'), icon: Icons.search_rounded),
-      children: [
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _buildSearchBar(context),
-                if (viewState.kind == SearchViewKind.results) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        _totalCountLabel(context, visibleHits),
-                        key: const Key('site-search-total-count'),
-                        style: TextStyle(color: context.pal.muted, fontSize: 13, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ),
-                  _buildGroupFilterBar(context, groups, totalHits, effectiveKind),
-                ],
-                const SizedBox(height: 16),
-                _buildStateBody(context, viewState, visibleGroups, (features: features, sources: sources)),
-              ],
-            ),
-          ),
+      maxContentWidth: _kSearchMaxContentWidth,
+      sliverBuilder: (context, _) => [
+        SliverToBoxAdapter(child: _buildSearchBar(context)),
+        if (viewState.kind == SearchViewKind.results) ...[
+          _buildTotalCountSliver(context, visibleHits),
+          if (groups.length >= 2)
+            SliverToBoxAdapter(child: _buildGroupFilterBar(context, groups, totalHits, effectiveKind)),
+        ],
+        const SliverToBoxAdapter(child: SizedBox(height: 16)),
+        ..._buildStateSlivers(
+          context,
+          (viewState: viewState, rows: rows, features: features, sources: sources),
         ),
       ],
     );
