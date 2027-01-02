@@ -478,6 +478,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       if (!wasScheduled || !mounted || _isProgrammaticJump || _selectedTab != 0) return;
       _syncActiveOutlineFromScroll();
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _scheduleOutlineSync({bool immediate = false}) {

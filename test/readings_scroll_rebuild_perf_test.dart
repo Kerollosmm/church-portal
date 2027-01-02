@@ -1,3 +1,4 @@
+import 'dart:async' show Timer;
 import 'dart:convert';
 
 import 'package:church_portal/core/date_localizations.dart';
@@ -8,6 +9,7 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
 import 'package:church_portal/ui/pages/readings_widgets.dart' show debugOnReadingsJumpBarStripBuild;
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -323,6 +325,48 @@ void _registerOutlineThrottleTest() {
   });
 }
 
+void _registerOutlineHeldPointerSyncTest() {
+  testWidgets('throttle timer requests a frame and updates active outline while pointer is held still',
+      (tester) async {
+    final counters = _BuildCounters()..attach();
+    addTearDown(counters.detach);
+
+    await _pumpReadings(tester);
+    final pal = buildTheme(const Locale('ar')).extension<OccasionColors>()!;
+    final scrollView = find.byType(CustomScrollView);
+    // Settle focus-mode chrome transition first so no unrelated animation schedules frames.
+    await tester.drag(scrollView, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    final initialActive = _selectedChipId(tester, pal.primary);
+    counters.reset();
+
+    final gesture = await tester.startGesture(tester.getCenter(scrollView));
+    await gesture.moveBy(const Offset(0, -24));
+    await tester.pump(const Duration(milliseconds: 16));
+    await gesture.moveBy(const Offset(0, -1200));
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 16));
+    final idleBeforeThrottle = !SchedulerBinding.instance.hasScheduledFrame;
+
+    bool? scheduledFrameOnThrottle;
+    Timer(const Duration(milliseconds: 100), () {
+      scheduledFrameOnThrottle = SchedulerBinding.instance.hasScheduledFrame;
+    });
+    await tester.pump(const Duration(milliseconds: 105));
+    final syncsWhileHeld = counters.outlineSync;
+    await tester.pump();
+    final activeWhileHeld = _selectedChipId(tester, pal.primary);
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(
+      (idleBeforeThrottle, scheduledFrameOnThrottle, syncsWhileHeld >= 1, activeWhileHeld != initialActive),
+      (true, true, true, true),
+    );
+  });
+}
+
 void _registerOutlineTimerCleanupTest() {
   testWidgets('disposing ReadingsPage during an active scroll burst cancels pending outline sync timers',
       (tester) async {
@@ -359,6 +403,7 @@ void main() {
     _registerMemoizationTests();
     _registerHairlineIsolationTest();
     _registerOutlineThrottleTest();
+    _registerOutlineHeldPointerSyncTest();
     _registerOutlineTimerCleanupTest();
   });
 }
